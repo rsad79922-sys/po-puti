@@ -6,14 +6,14 @@ domain=racion.vputipoputka.ru
 old_domain=vputipoputka.ru
 server_ip=130.49.129.99
 templates=/opt/moy-racion/deploy
-config_dir=/etc/nginx/conf.d
-config_file=$config_dir/moy-racion.conf
-acme_dir=/var/lib/moy-racion-acme
+config_file=
+acme_dir=/var/www/moy-racion-acme
 cert_dir=/etc/letsencrypt/live/$domain
 marker='# Managed configuration for Moy Racion'
 owned_digest=
 challenge_file=
 staging=
+reload_requested=0
 
 die() {
     printf '\n«Мой рацион» — %s\n' "$*" >&2
@@ -42,7 +42,7 @@ check_old() {
 
 new_health() {
     curl --noproxy '*' -fsS --max-time 10 --resolve "$domain:443:127.0.0.1" \
-        "https://$domain/api/health" | healthy
+        "https://$domain/api/health" | python3 -c 'import json,sys; assert json.load(sys.stdin) == {"ok": True}'
 }
 
 digest() {
@@ -54,7 +54,7 @@ finish() {
     if (( status != 0 )) && [[ -n $owned_digest && -f $config_file && ! -L $config_file ]]; then
         if [[ $(digest "$config_file") == "$owned_digest" ]]; then
             rm -- "$config_file"
-            if nginx -t -q && systemctl reload nginx; then
+            if (( reload_requested )) && nginx -t -q && systemctl reload nginx; then
                 printf '\nКонфигурация поддомена откачена.\n' >&2
             fi
         fi
@@ -71,7 +71,28 @@ render() {
     contents=$(<"$templates/host-$1.conf.template")
     contents=${contents//\$\{RACION_DOMAIN\}/$domain}
     contents=${contents//\$\{WEB_PORT\}/3400}
+    contents=${contents//\/var\/lib\/moy-racion-acme/$acme_dir}
     printf '%s\n' "$contents"
+}
+
+check_acme_file() {
+    local code
+    code=$(curl --noproxy '*' -sS --max-time 3 --resolve "$domain:80:127.0.0.1" \
+        -o "$staging/response" -w '%{http_code}' \
+        "http://$domain/.well-known/acme-challenge/${challenge_file##*/}") || return 1
+    acme_status=$code
+    [[ $code == 200 && $(<"$staging/response") == racion-acme-test ]]
+}
+
+wait_for_response() {
+    local attempt
+    for attempt in {1..8}; do
+        if "$@" 2>/dev/null; then
+            return 0
+        fi
+        sleep 1
+    done
+    return 1
 }
 
 (( EUID == 0 )) || die 'Откройте консоль с правами администратора.'
@@ -86,6 +107,17 @@ ip_list=$(getent ahostsv4 "$domain" | awk '{print $1}' | sort -u) || die "DNS е
 curl --noproxy '*' -fsS --max-time 8 http://127.0.0.1:3400/api/health | healthy || die 'Сначала нужно запустить локальный API.'
 baseline=$(old_release) || die 'Нужна успешная проверка работающего «По пути».'
 
+nginx_config=$(nginx -T 2>/dev/null) || die 'Исходная конфигурация Nginx не прошла проверку.'
+config_dir=
+for directory in /etc/nginx/sites-enabled /etc/nginx/conf.d; do
+    if [[ -d $directory && $nginx_config == *"$directory/"* ]]; then
+        config_dir=$directory
+        break
+    fi
+done
+[[ -n $config_dir ]] || die 'Не найден подключённый каталог сайтов Nginx.'
+config_file=$config_dir/moy-racion.conf
+
 if [[ -e $config_file || -L $config_file ]]; then
     [[ -f $config_file && ! -L $config_file && $(head -n 1 -- "$config_file") == "$marker" ]] || die "Файл $config_file уже занят."
     new_health || die 'Найдена существующая конфигурация поддомена. Скопируйте результат проверки HTTPS.'
@@ -95,31 +127,33 @@ if [[ -e $config_file || -L $config_file ]]; then
 fi
 
 command -v certbot >/dev/null || die 'На VPS требуется Certbot.'
-nginx -t -q
-if nginx -T 2>/dev/null | awk -v host="$domain" '
+if awk -v host="$domain" '
     $1 == "server_name" { for (i=2; i<=NF; i++) { sub(/;$/, "", $i); if ($i == host) found=1 } }
     END { exit !found }
-'; then
+' <<< "$nginx_config"; then
     die 'Домен уже есть в конфигурации Nginx.'
 fi
 
 staging=$(mktemp -d "$config_dir/.moy-racion.XXXXXXXX")
-install -d -m 0755 "$acme_dir/.well-known/acme-challenge"
-printf '%s\n' "$marker" > "$staging/http"
-render http >> "$staging/http"
-http_digest=$(digest "$staging/http")
-ln -- "$staging/http" "$config_file"
-owned_digest=$http_digest
-nginx -t -q
-systemctl reload nginx
-check_old
-
+[[ ! -L $acme_dir && ! -L $acme_dir/.well-known && ! -L $acme_dir/.well-known/acme-challenge ]] || die 'Каталог для сертификата уже занят символической ссылкой.'
+install -d -m 0755 "$acme_dir" "$acme_dir/.well-known" "$acme_dir/.well-known/acme-challenge"
 challenge_file=$(mktemp "$acme_dir/.well-known/acme-challenge/probe.XXXXXXXX")
 printf '%s\n' racion-acme-test > "$challenge_file"
 chmod 0644 "$challenge_file"
-probe=$(curl --noproxy '*' -fsS --max-time 8 --resolve "$domain:80:127.0.0.1" \
-    "http://$domain/.well-known/acme-challenge/${challenge_file##*/}")
-[[ $probe == racion-acme-test ]] || die 'Проверка пути для выпуска сертификата не прошла.'
+printf '%s\n' "$marker" > "$staging/http"
+render http >> "$staging/http"
+chmod 0644 "$staging/http"
+http_digest=$(digest "$staging/http")
+ln -- "$staging/http" "$config_file"
+owned_digest=$http_digest
+nginx_config=$(nginx -T 2>/dev/null) || die 'Новый HTTP-сайт не прошёл проверку Nginx.'
+grep -Fxq "# configuration file $config_file:" <<< "$nginx_config" || die "Nginx не читает $config_file."
+reload_requested=1
+systemctl reload nginx
+acme_status=000
+wait_for_response check_acme_file || die "Проверка файла для выпуска сертификата вернула HTTP $acme_status. Проверен файл Nginx $config_file."
+check_old
+printf 'Путь для выпуска сертификата отвечает. Запускаю Certbot.\n'
 
 certbot certonly --webroot -w "$acme_dir" --cert-name "$domain" -d "$domain" \
     --non-interactive --keep-until-expiring --no-directory-hooks \
@@ -134,6 +168,6 @@ mv -T -- "$staging/full" "$config_file"
 owned_digest=$full_digest
 nginx -t -q
 systemctl reload nginx
-new_health || die 'Приложение не прошло HTTPS-проверку.'
+wait_for_response new_health || die 'Приложение не прошло HTTPS-проверку.'
 check_old
 printf '\nHTTPS ГОТОВО. %s отвечает. «По пути» работает на прежнем релизе.\n' "$domain"
