@@ -63,6 +63,17 @@ public class SharedUiSmokeTest {
             assertTrue("Real Capacitor bridge must report Android: " + value, value.contains("\"platform\":\"android\""));
             assertTrue("Installed APK must hide the browser download banner: " + value, value.contains("\"downloadBannerEligible\":false"));
             assertTrue("Native push plugin must be registered: " + value, value.contains("\"push\":true"));
+            CountDownLatch updatesCheck = new CountDownLatch(1);
+            AtomicReference<String> updatesValue = new AtomicReference<>("");
+            scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript(
+                "Capacitor.isPluginAvailable('PoPutiUpdates')", answer -> {
+                    updatesValue.set(answer);
+                    updatesCheck.countDown();
+                }));
+            assertTrue(updatesCheck.await(5, TimeUnit.SECONDS));
+            String channel = androidx.test.platform.app.InstrumentationRegistry.getArguments().getString("channel", "direct");
+            assertEquals("APK updater follows the distribution channel",
+                Boolean.toString(!"rustore".equals(channel)), updatesValue.get());
             CountDownLatch rustoreCheck = new CountDownLatch(1);
             AtomicReference<String> rustoreValue = new AtomicReference<>("");
             scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript("Capacitor.isPluginAvailable('PoPutiRuStorePush')", answer->{rustoreValue.set(answer);rustoreCheck.countDown();}));

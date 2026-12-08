@@ -22,6 +22,8 @@ jobs:
     uses: ./.github/workflows/verify.yml
   android:
     uses: ./.github/workflows/android-build.yml
+    with:
+      release_channel: rustore
     secrets:
       RUSTORE_PUSH_PROJECT_ID: ${{ secrets.RUSTORE_PUSH_PROJECT_ID }}
   candidate:
@@ -39,6 +41,7 @@ jobs:
           java-version: '21'
       - name: Generate a reproducible unsigned release only
         env:
+          ANDROID_CHANNEL: rustore
           ANDROID_VERSION_CODE: ${{ inputs.version_code }}
           ANDROID_PREVIOUS_VERSION_CODE: ${{ inputs.previous_version_code }}
           ANDROID_VERSION_NAME: ${{ inputs.version_name }}
@@ -50,10 +53,12 @@ jobs:
           node scripts/prepare-android.mjs
           npx cap sync android
           cd android
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: po-puti-UNSIGNED-not-for-installation
-          path: android/app/build/outputs/apk/release/*-unsigned.apk
+          path: |
+            android/app/build/outputs/apk/release/*-unsigned.apk
+            android/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 7

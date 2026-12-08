@@ -17,4 +17,8 @@ adb shell wm size 640x1280
 adb shell wm density 320
 adb shell settings put system font_scale 1.15
 cd android
-./gradlew :app:connectedDebugAndroidTest --no-daemon -Pandroid.testInstrumentationRunnerArguments.class=ru.poputi.app.SharedUiSmokeTest,ru.poputi.app.UpdatePromptTest
+tests=ru.poputi.app.SharedUiSmokeTest
+if [ "${ANDROID_CHANNEL:-direct}" = direct ]; then
+  tests+=,ru.poputi.app.UpdatePromptTest
+fi
+./gradlew :app:connectedDebugAndroidTest --no-daemon "-Pandroid.testInstrumentationRunnerArguments.class=$tests" "-Pandroid.testInstrumentationRunnerArguments.channel=${ANDROID_CHANNEL:-direct}"
