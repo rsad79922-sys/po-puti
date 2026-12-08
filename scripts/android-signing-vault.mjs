@@ -31,7 +31,7 @@ function certificate(vault){
  const der=run('keytool',['-exportcert','-keystore',join(vault,files.key),'-storetype','PKCS12','-alias',SIGNING_ALIAS,'-storepass:file',join(vault,files.password)],'Unable to verify the existing release keystore');
  return new X509Certificate(der);
 }
-export async function prepareVault(vault,{keySize=4096}={}){
+export async function prepareVault(vault,{keySize=4096,subject='CN=Po Puti Direct Android Release, OU=Mobile, O=Po Puti, C=RU'}={}){
  await privateDirectory(vault);
  const key=join(vault,files.key),password=join(vault,files.password),cert=join(vault,files.certificate);
  const [keyInfo,passwordInfo,certInfo]=await Promise.all([info(key),info(password),info(cert)]);
@@ -40,7 +40,7 @@ export async function prepareVault(vault,{keySize=4096}={}){
   const temp=await mkdtemp(join(vault,'.create-'));
   try{
    await writeFile(join(temp,files.password),randomBytes(48).toString('base64url')+'\n',{mode:0o600,flag:'wx'});
-   run('keytool',['-genkeypair','-noprompt','-storetype','PKCS12','-keystore',join(temp,files.key),'-alias',SIGNING_ALIAS,'-keyalg','RSA','-keysize',String(keySize),'-sigalg','SHA256withRSA','-validity','10000','-dname','CN=Po Puti Direct Android Release, OU=Mobile, O=Po Puti, C=RU','-storepass:file',join(temp,files.password),'-keypass:file',join(temp,files.password)],'Unable to create the permanent release keystore');
+   run('keytool',['-genkeypair','-noprompt','-storetype','PKCS12','-keystore',join(temp,files.key),'-alias',SIGNING_ALIAS,'-keyalg','RSA','-keysize',String(keySize),'-sigalg','SHA256withRSA','-validity','10000','-dname',subject,'-storepass:file',join(temp,files.password),'-keypass:file',join(temp,files.password)],'Unable to create the permanent release keystore');
    await chmod(join(temp,files.key),0o600);
    // Exclusive copies fail closed rather than overwrite a key created elsewhere.
    await copyFile(join(temp,files.key),key,constants.COPYFILE_EXCL);
@@ -65,7 +65,7 @@ export async function backupVault(vault,backup){
  // Password deliberately stays in the vault; back it up separately in a password manager.
  return {keyBackup:dest,passwordLocation:join(vault,files.password)};
 }
-async function sign(vault,jar,input,output,expectedCertificate){
+export async function sign(vault,jar,input,output,expectedCertificate){
  await privateFile(input);await privateFile(jar);
  const temp=output+'.next';if(await info(temp)||await info(output))throw Error('Signing output already exists; files were preserved');
  try{

@@ -43,6 +43,20 @@ if(!build.includes('coreLibraryDesugaringEnabled'))build=build.replace('android 
     compileOptions { coreLibraryDesugaringEnabled true; sourceCompatibility JavaVersion.VERSION_21; targetCompatibility JavaVersion.VERSION_21 }
 `).replace('dependencies {',"dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'");
 const versionCode=process.env.ANDROID_VERSION_CODE,versionName=process.env.ANDROID_VERSION_NAME;
+const applicationId=process.env.ANDROID_APPLICATION_ID;
+if(applicationId){
+ if(direct||!/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(applicationId))throw Error('Invalid RuStore Android applicationId');
+ const applicationIdLine=/^([ \t]*applicationId\s+)"[^"]+"/m;
+ if(!applicationIdLine.test(build))throw Error('Android applicationId was not found');
+ build=build.replace(applicationIdLine,(_match,prefix)=>prefix+JSON.stringify(applicationId));
+ const stringsPath='android/app/src/main/res/values/strings.xml';
+ const strings=await readFile(stringsPath,'utf8');
+ await writeFile(stringsPath,strings.replace(/(<string name="(?:package_name|custom_url_scheme)">)[^<]+/g,(_match,prefix)=>prefix+applicationId));
+ const configPath='android/app/src/main/assets/capacitor.config.json';
+ const config=JSON.parse(await readFile(configPath,'utf8'));
+ config.appId=applicationId;
+ await writeFile(configPath,JSON.stringify(config,null,2)+'\n');
+}
 if(versionCode){if(!/^[1-9]\d{0,8}$/.test(versionCode))throw Error('Invalid Android versionCode');build=build.replace(/versionCode \d+/,`versionCode ${versionCode}`)}
 if(versionName){if(!/^[\d]+(?:\.[\d]+){1,3}$/.test(versionName))throw Error('Invalid Android versionName');build=build.replace(/versionName "[^"]+"/,`versionName "${versionName}"`)}
 await writeFile(gradle,build);console.log('ANDROID_FEATURES_PREPARED: native inline ads, shared search, encrypted sessions; no signing key accessed');

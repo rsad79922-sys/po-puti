@@ -1,5 +1,6 @@
 """Inspect merged manifests, including permissions contributed by advertising/push SDKs."""
 from pathlib import Path
+import os
 import sys
 import xml.etree.ElementTree as ET
 
@@ -11,7 +12,7 @@ if len(files) != 1:
     raise SystemExit(f'Expected exactly one merged {variant} manifest, found {len(files)}')
 manifest = ET.parse(files[0]).getroot()
 ns = '{http://schemas.android.com/apk/res/android}'
-assert manifest.get('package') == 'ru.poputi.app', 'Package identity must remain update-compatible'
+assert manifest.get('package') == os.environ.get('ANDROID_APPLICATION_ID', 'ru.poputi.app'), 'Unexpected Android package identity'
 sdk = manifest.find('uses-sdk')
 assert sdk is not None and int(sdk.get(ns+'minSdkVersion')) >= 23
 assert int(sdk.get(ns+'targetSdkVersion')) >= 35
