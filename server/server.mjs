@@ -25,6 +25,7 @@ import {routing} from './routing.mjs';
 import {migrateWanted,passengerWanted} from './passenger-wanted.mjs';
 import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
+import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
 process.umask(0o077);
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -61,6 +62,7 @@ await migrateLifecycle(database,DATA);
 await migrateRouting(database,DATA);
 await migrateFeatures(database,DATA);
 await migrateWanted(database,DATA);
+migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
@@ -95,6 +97,7 @@ const saltHash = (password,salt) => new Promise((resolve,reject)=>{
  });
 });
 const jsonError=(message,status=400)=>Object.assign(new Error(message),{status});
+const emailAuth=createEmailAuth(database,{mailer:smtpMailer(),hash:boundedHash,validPassword:passwordValid,jsonError,isUnavailable:privacy.isUnavailable,policyVersion:()=>clientConfig().privacy.policyVersion});
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 if(PUBLIC_ORIGIN && (new URL(PUBLIC_ORIGIN).origin!==PUBLIC_ORIGIN || !PUBLIC_ORIGIN.startsWith('https://')))throw Error('PUBLIC_ORIGIN must be an HTTPS origin');
 const COOKIE_NAME='poputi_session_v3';
@@ -255,17 +258,25 @@ function cancelRide(ride,actor,asAdmin=false,reason=''){life.mutable(ride);if(as
 async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled};
+ const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
+ if(emailRoute){
+   checkRate(clientIp(req));
+   return emailAuth.request(emailRoute[1],emailRoute[2],data,emailRoute[1]==='bind'?requireActor(req):null);
+ }
+ if(path==='/api/email-auth/account'&&method==='GET')return {email:emailAuth.emailOf(requireActor(req).id)};
  if(path==='/api/register' && method==='POST'){
+    if(emailAuth.enabled)throw jsonError('Новые аккаунты создаются через электронную почту. Обновите приложение или откройте сайт.',409);
    checkRate(clientIp(req));if(data.clientVersion===5&&data.termsAccepted!==true)throw jsonError('Подтвердите согласие с условиями обработки данных');const uname=clean(data.username,33).toLowerCase();if(!usernameValid(uname)||!passwordValid(data.password))throw jsonError('Логин должен содержать 3–32 символа, пароль — не менее 8');
    if(q('SELECT id FROM users WHERE username=?',uname))throw jsonError('Этот логин уже занят',409);
    const id=uid(),salt=crypto.randomBytes(20).toString('hex'),hash=await boundedHash(data.password,salt);try{run('INSERT INTO users(id,username,salt,hash,name,role,created) VALUES(?,?,?,?,?,?,?)',id,uname,salt,hash,uname,'user',now())}catch(error){if(q('SELECT id FROM users WHERE username=?',uname))throw jsonError('Этот логин уже занят',409);throw error}
    if(data.termsAccepted===true)run('INSERT INTO privacy_consents VALUES(?,?,?,?,?)',id,'terms',clientConfig().privacy.policyVersion,1,now());return loggedIn(q('SELECT * FROM users WHERE id=?',id),req,res);
  }
  if(path==='/api/login' && method==='POST'){
-   checkRate(clientIp(req));if(!passwordValid(data.password))throw jsonError('Неверный логин или пароль',401);const uname=clean(data.username,33).toLowerCase();const user=q('SELECT * FROM users WHERE username=?',uname);
+   checkRate(clientIp(req));if(!passwordValid(data.password))throw jsonError('Неверный логин или пароль',401);const uname=clean(data.username,33).toLowerCase();const email=normalizeEmail(data.email);const user=email?emailAuth.byEmail(email):q('SELECT * FROM users WHERE username=?',uname);
    const salt=user?.salt||'no-user-salt',expected=user?.hash||'0'.repeat(128),actual=await boundedHash(data.password,salt);
    if(user?.blocked_at||user&&privacy.isUnavailable(user.id))throw jsonError('Аккаунт заблокирован',403);
-   if(!user||!crypto.timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(actual,'hex')))throw jsonError('Неверный логин или пароль',401);
+   if(!user||(email&&(emailAuth.emailOf(user.id)!==email||q('SELECT hash FROM users WHERE id=?',user.id)?.hash!==user.hash))||!crypto.timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(actual,'hex')))throw jsonError('Неверный логин или пароль',401);
    if(user.role==='admin'&&mfa.get(user.id)?.enabled)mfa.verify(user.id,data.mfaCode);
    const session=loggedIn(user,req,res);if(user.role==='admin'&&mfa.get(user.id)?.enabled)run('INSERT OR REPLACE INTO session_mfa VALUES(?,?)',sha(session.token||String(res.getHeader('set-cookie')).split(';')[0].split('=')[1]),now());return session;
  }
@@ -308,7 +319,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/admin/bus-catalog'&&method==='POST'){requireAdmin(actor);if(process.env.RASP_LICENSE_CONFIRMED!=='true')throw jsonError('Сначала подтвердите условия использования справочника',409);return buses.importCatalog(data)}
  if(path==='/api/admin/bus-purchase'&&method==='POST'){requireAdmin(actor);const source=buses.resolve(data.fromCode),destination=buses.resolve(data.toCode);const url=String(data.url||''),cashier=clean(data.cashier,500),sourceUrl=String(data.sourceUrl||'');if(!source||!destination||!data.threadUid||!/^\d{4}-\d{2}-\d{2}$/.test(data.date)||(!url&&!cashier)||!/^https:\/\//.test(sourceUrl)||!Number.isFinite(Number(data.validUntil))||Number(data.validUntil)<=now()||Number(data.validUntil)>now()+31*86400000)throw jsonError('Укажите проверенный рейс, источник и срок актуальности');if(url&&!safeTicketUrl(url))throw jsonError('Недопустимая ссылка');return transaction(()=>{life.audit(actor,'bus_purchase',String(data.threadUid),'verify',null,{date:data.date},data.reason);run('INSERT INTO bus_purchase_info VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(thread_uid,service_date,from_code,to_code) DO UPDATE SET url=excluded.url,cashier=excluded.cashier,source_url=excluded.source_url,verified_by=excluded.verified_by,verified_at=excluded.verified_at,valid_until=excluded.valid_until',uid(),clean(data.threadUid),data.date,source.code,destination.code,url,cashier,sourceUrl,actor.id,now(),Number(data.validUntil));buses.invalidatePurchases();return {ok:true}})}
  if(path==='/api/routing/config'&&method==='GET')return roadRouter.capabilities();
- if(path==='/api/places'&&method==='GET'){checkRate('places:'+actor.id);return roadRouter.places(params.get('q'))}
+ if(path==='/api/places'&&method==='GET'){checkRate('places:'+actor.id);return roadRouter.places(params.get('q'),{cityOnly:params.get('city')==='1'})}
  if(path==='/api/routes/estimate'&&method==='POST'){checkRate('routing:'+actor.id);return roadRouter.estimate(actor,data)}
  if(path.startsWith('/api/admin/v3/')){requireAdmin(actor);if(method==='POST')checkRate('admin:'+actor.id);return handleAdmin(actor,path,method,data,params)}
  if(/^\/api\/reviews(?:\/|$)/.test(path)&&['PUT','PATCH','DELETE'].includes(method))throw jsonError('Отправленный отзыв нельзя изменить или удалить',409);
@@ -485,7 +496,7 @@ for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
  server.closeIdleConnections();
 });
 // Expired credentials are maintenance data, never user records.
-const sessionCleanup=setInterval(()=>run('DELETE FROM sessions WHERE expires<=?',now()),3600000);sessionCleanup.unref();
+const sessionCleanup=setInterval(()=>{run('DELETE FROM sessions WHERE expires<=?',now());emailAuth.prune()},60000);sessionCleanup.unref();
 const PORT=Number(process.env.PORT||8080),HOST=process.env.HOST||'127.0.0.1';
 if(process.env.ADMIN_USERNAME||process.env.ADMIN_PASSWORD)console.warn('ADMIN_* bootstrap is retired; use scripts/admin-user.mjs for an existing account');
 await migrateLegacyPhotos();
