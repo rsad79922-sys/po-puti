@@ -25,6 +25,7 @@ import {routing} from './routing.mjs';
 import {migrateWanted,passengerWanted} from './passenger-wanted.mjs';
 import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
+import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
 process.umask(0o077);
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -61,6 +62,7 @@ await migrateLifecycle(database,DATA);
 await migrateRouting(database,DATA);
 await migrateFeatures(database,DATA);
 await migrateWanted(database,DATA);
+migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
@@ -95,6 +97,7 @@ const saltHash = (password,salt) => new Promise((resolve,reject)=>{
  });
 });
 const jsonError=(message,status=400)=>Object.assign(new Error(message),{status});
+const emailAuth=createEmailAuth(database,{mailer:smtpMailer(),hash:boundedHash,validPassword:passwordValid,jsonError,isUnavailable:privacy.isUnavailable,policyVersion:()=>clientConfig().privacy.policyVersion});
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 if(PUBLIC_ORIGIN && (new URL(PUBLIC_ORIGIN).origin!==PUBLIC_ORIGIN || !PUBLIC_ORIGIN.startsWith('https://')))throw Error('PUBLIC_ORIGIN must be an HTTPS origin');
 const COOKIE_NAME='poputi_session_v3';
@@ -254,18 +257,25 @@ function state(actor){
 function cancelRide(ride,actor,asAdmin=false,reason=''){life.mutable(ride);if(asAdmin&&(!reason||typeof reason!=='string'))throw jsonError('Укажите причину отмены');if(ride.driver_id!==actor.id&&!asAdmin)throw jsonError('Недостаточно прав',403);if(ride.cancelled)throw jsonError('Поездка уже отменена',409);transaction(()=>{if(asAdmin)life.audit(actor,'ride',ride.id,'cancel',{cancelled:false},{cancelled:true},reason);run('UPDATE rides SET cancelled=1 WHERE id=?',ride.id);if(ride.series_id)run('INSERT OR IGNORE INTO ride_series_exceptions VALUES(?,?,?)',ride.series_id,ride.date,'Водитель отменил эту дату');for(const r of rows("SELECT * FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",ride.id)){run("UPDATE requests SET status='cancelled' WHERE id=?",r.id);notify(r.user_id,'Поездка отменена',`${ride.origin} → ${ride.destination}: поездка отменена`,ride.id,'ride_cancelled')}});return {ok:true};}
 async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
- if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
+ if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl,emailAuth:emailAuth.enabled};}
+ const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
+ if(emailRoute){
+   checkRate(clientIp(req));
+   return emailAuth.request(emailRoute[1],emailRoute[2],data,emailRoute[1]==='bind'?requireActor(req):null);
+ }
+ if(path==='/api/email-auth/account'&&method==='GET')return {email:emailAuth.emailOf(requireActor(req).id)};
  if(path==='/api/register' && method==='POST'){
+    if(emailAuth.enabled)throw jsonError('Новые аккаунты создаются через электронную почту. Обновите приложение или откройте сайт.',409);
    checkRate(clientIp(req));if(data.clientVersion===5&&data.termsAccepted!==true)throw jsonError('Подтвердите согласие с условиями обработки данных');const uname=clean(data.username,33).toLowerCase();if(!usernameValid(uname)||!passwordValid(data.password))throw jsonError('Логин должен содержать 3–32 символа, пароль — не менее 8');
    if(q('SELECT id FROM users WHERE username=?',uname))throw jsonError('Этот логин уже занят',409);
    const id=uid(),salt=crypto.randomBytes(20).toString('hex'),hash=await boundedHash(data.password,salt);try{run('INSERT INTO users(id,username,salt,hash,name,role,created) VALUES(?,?,?,?,?,?,?)',id,uname,salt,hash,uname,'user',now())}catch(error){if(q('SELECT id FROM users WHERE username=?',uname))throw jsonError('Этот логин уже занят',409);throw error}
    if(data.termsAccepted===true)run('INSERT INTO privacy_consents VALUES(?,?,?,?,?)',id,'terms',clientConfig().privacy.policyVersion,1,now());return loggedIn(q('SELECT * FROM users WHERE id=?',id),req,res);
  }
  if(path==='/api/login' && method==='POST'){
-   checkRate(clientIp(req));if(!passwordValid(data.password))throw jsonError('Неверный логин или пароль',401);const uname=clean(data.username,33).toLowerCase();const user=q('SELECT * FROM users WHERE username=?',uname);
+   checkRate(clientIp(req));if(!passwordValid(data.password))throw jsonError('Неверный логин или пароль',401);const uname=clean(data.username,33).toLowerCase();const email=normalizeEmail(data.email);const user=email?emailAuth.byEmail(email):q('SELECT * FROM users WHERE username=?',uname);
    const salt=user?.salt||'no-user-salt',expected=user?.hash||'0'.repeat(128),actual=await boundedHash(data.password,salt);
    if(user?.blocked_at||user&&privacy.isUnavailable(user.id))throw jsonError('Аккаунт заблокирован',403);
-   if(!user||!crypto.timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(actual,'hex')))throw jsonError('Неверный логин или пароль',401);
+   if(!user||(email&&(emailAuth.emailOf(user.id)!==email||q('SELECT hash FROM users WHERE id=?',user.id)?.hash!==user.hash))||!crypto.timingSafeEqual(Buffer.from(expected,'hex'),Buffer.from(actual,'hex')))throw jsonError('Неверный логин или пароль',401);
    if(user.role==='admin'&&mfa.get(user.id)?.enabled)mfa.verify(user.id,data.mfaCode);
    const session=loggedIn(user,req,res);if(user.role==='admin'&&mfa.get(user.id)?.enabled)run('INSERT OR REPLACE INTO session_mfa VALUES(?,?)',sha(session.token||String(res.getHeader('set-cookie')).split(';')[0].split('=')[1]),now());return session;
  }
@@ -485,7 +495,7 @@ for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
  server.closeIdleConnections();
 });
 // Expired credentials are maintenance data, never user records.
-const sessionCleanup=setInterval(()=>run('DELETE FROM sessions WHERE expires<=?',now()),3600000);sessionCleanup.unref();
+const sessionCleanup=setInterval(()=>{run('DELETE FROM sessions WHERE expires<=?',now());emailAuth.prune()},60000);sessionCleanup.unref();
 const PORT=Number(process.env.PORT||8080),HOST=process.env.HOST||'127.0.0.1';
 if(process.env.ADMIN_USERNAME||process.env.ADMIN_PASSWORD)console.warn('ADMIN_* bootstrap is retired; use scripts/admin-user.mjs for an existing account');
 await migrateLegacyPhotos();

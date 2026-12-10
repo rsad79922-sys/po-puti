@@ -105,6 +105,12 @@ export async function accountPrivacy(db,dir){
     run("UPDATE push_outbox SET status='cancelled',last_error='' WHERE subscription_id IN (SELECT id FROM push_subscriptions WHERE user_id=?) AND status IN ('pending','retry','sending')",id);
     run("UPDATE push_subscriptions SET active=0,address='erased:'||id,device_id='erased:'||id,keys_json='{}' WHERE user_id=?",id);
     for(const table of ['sessions','admin_mfa','privacy_consents','route_quotes'])run('DELETE FROM '+table+' WHERE user_id=?',id);
+    if(get("SELECT 1 FROM sqlite_master WHERE type='table' AND name='verified_emails'")){
+     const address=get('SELECT email FROM verified_emails WHERE user_id=?',id)?.email;
+     if(address)run('DELETE FROM email_challenges WHERE email=?',address);
+     run('DELETE FROM email_challenges WHERE user_id=?',id);
+     run('DELETE FROM verified_emails WHERE user_id=?',id);
+    }
     run("UPDATE deletion_requests SET status='completed' WHERE user_id=?",id);
     run("UPDATE users SET username=?,salt=?,hash=?,name='Удалённый пользователь',phone='',car='',photo='',role='user',blocked_at=?,blocked_reason='Аккаунт удалён владельцем' WHERE id=?",'!deleted:'+randomUUID(),randomBytes(20).toString('hex'),randomBytes(64).toString('hex'),deletedAt,id);
    }
