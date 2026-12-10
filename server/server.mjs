@@ -257,7 +257,8 @@ function state(actor){
 function cancelRide(ride,actor,asAdmin=false,reason=''){life.mutable(ride);if(asAdmin&&(!reason||typeof reason!=='string'))throw jsonError('Укажите причину отмены');if(ride.driver_id!==actor.id&&!asAdmin)throw jsonError('Недостаточно прав',403);if(ride.cancelled)throw jsonError('Поездка уже отменена',409);transaction(()=>{if(asAdmin)life.audit(actor,'ride',ride.id,'cancel',{cancelled:false},{cancelled:true},reason);run('UPDATE rides SET cancelled=1 WHERE id=?',ride.id);if(ride.series_id)run('INSERT OR IGNORE INTO ride_series_exceptions VALUES(?,?,?)',ride.series_id,ride.date,'Водитель отменил эту дату');for(const r of rows("SELECT * FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",ride.id)){run("UPDATE requests SET status='cancelled' WHERE id=?",r.id);notify(r.user_id,'Поездка отменена',`${ride.origin} → ${ride.destination}: поездка отменена`,ride.id,'ride_cancelled')}});return {ok:true};}
 async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
- if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl,emailAuth:emailAuth.enabled};}
+ if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled};
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
    checkRate(clientIp(req));

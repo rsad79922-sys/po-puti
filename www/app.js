@@ -18,7 +18,7 @@ let mailFlow={purpose:'',challengeId:''};
 async function loadEmailAuthConfig(){
  if(!remoteMode)return;
  try {
-  const config=await api('/public-config');
+  const config=await api('/email-auth/config');
   const enabled=config.emailAuth===true;
   if(enabled===emailAuthAvailable)return;
   emailAuthAvailable=enabled;

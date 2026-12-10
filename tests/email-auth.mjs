@@ -15,7 +15,7 @@ async function req(path,data,token,headers={}){
 const auth=(purpose,action,data,token)=>req('/email-auth/'+purpose+'/'+action,data,token);
 const signup=(email)=>({email,name:'Тестовый участник',phone:'+7 900 000 00 01',termsAccepted:true,password,confirmPassword:password});
 try{
- assert.equal((await req('/public-config')).json.emailAuth,true);
+ assert.equal((await req('/email-auth/config')).json.emailAuth,true);
  assert.equal((await req('/register',{username:'new_legacy',password})).status,409);
  assert.equal((await auth('register','start',{...signup('invalid@example.test'),termsAccepted:false})).status,400);
  assert.equal((await auth('register','start',{...signup('invalid@example.test'),confirmPassword:'wrong'})).status,400);
