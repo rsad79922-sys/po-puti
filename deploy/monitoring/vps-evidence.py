@@ -188,6 +188,28 @@ def resource_history(since, until):
             "samples": [samples[stamp] for stamp in sorted(samples)]}
 
 
+
+def nginx_inventory():
+    config_dir = Path("/etc/nginx")
+    files = [config_dir / "nginx.conf", *config_dir.glob("sites-enabled/*"),
+             *config_dir.glob("conf.d/*.conf")]
+    domains, proxy_timeouts = set(), {}
+    for file in files:
+        try:
+            if not file.is_file() or file.stat().st_size > 1_048_576:
+                continue
+            config = re.sub(r"(?m)^[ \\t]*#.*$", "", file.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        for line in re.findall(r"(?m)^[ \\t]*server_name[ \\t]+([^;#]+);", config):
+            domains.update(name.lower() for name in line.split()
+                           if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,}", name))
+        if "vputipoputka.ru" in config:
+            for name, value in re.findall(r"(?m)^[ \\t]*proxy_(connect|send|read)_timeout[ \\t]+(\\d+[hmsd]?);", config):
+                proxy_timeouts.setdefault(name, set()).add(value)
+    return {"server_names": sorted(domains),
+            "po_puti_configured_proxy_timeouts": {key: sorted(values) for key, values in proxy_timeouts.items()}}
+
 def current_units():
     fields = ("Id", "ActiveState", "ActiveEnterTimestamp", "Restart", "NRestarts")
     monitored = (*UNITS, "po-puti-health.timer", "sysstat.service")
@@ -238,6 +260,7 @@ def main():
         "resource_history": resource_history(args.since, args.until),
         "current_resources": snapshot(Path("/")),
         "current_units": current_units(),
+        "configured_nginx": nginx_inventory(),
         "tcp_counters_since_boot": tcp_totals(),
     }, indent=2))
 
