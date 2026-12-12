@@ -1,0 +1,12 @@
+[
+  {
+    "name": "po-puti-site",
+    "url": "https://vputipoputka.ru/",
+    "expect": "html"
+  },
+  {
+    "name": "po-puti-health",
+    "url": "https://vputipoputka.ru/api/health",
+    "expect": "sqlite-health"
+  }
+]

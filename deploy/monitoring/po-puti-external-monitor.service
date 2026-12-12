@@ -1,0 +1,23 @@
+[Unit]
+Description=Public Po Puti HTTPS checks from an external host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=po-puti-external-monitor
+StateDirectoryMode=0700
+Environment=POPUTI_MONITOR_VANTAGE=external-host
+EnvironmentFile=-/etc/po-puti-external-monitor.env
+ExecStart=/usr/bin/python3 -B /opt/po-puti-monitoring/probe.py run --db /var/lib/po-puti-external-monitor/checks.sqlite --vantage ${POPUTI_MONITOR_VANTAGE}
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

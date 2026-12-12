@@ -1,0 +1,16 @@
+[Unit]
+Description=Sample VPS CPU, RAM and disk usage
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+StateDirectory=po-puti-resource-sample
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/po-puti-monitoring/resources.py --out-dir /var/lib/po-puti-resource-sample
+TimeoutStartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

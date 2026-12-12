@@ -4,13 +4,24 @@ on:
     branches: [ops/reinstall-publication-20261114]
     paths: ['deploy/inspect-vps.sh', 'deploy/prepare-ssh.sh', 'deploy/ssh-host-fingerprint.txt', '.github/workflows/vps-inspect.yml']
   workflow_dispatch:
+    inputs:
+      evidence_certificate:
+        description: Ephemeral public certificate for encrypted read-only evidence
+        type: string
+      evidence_from:
+        description: UTC window start, YYYY-MM-DDTHH:MM:SSZ
+        type: string
+      evidence_until:
+        description: UTC window end, YYYY-MM-DDTHH:MM:SSZ
+        type: string
 permissions:
   contents: read
 concurrency:
-  group: po-puti-production
+  group: ${{ inputs.evidence_certificate && 'po-puti-vps-evidence' || 'po-puti-production' }}
   cancel-in-progress: false
 jobs:
   inspect:
+    if: github.event_name != 'workflow_dispatch' || inputs.evidence_certificate == ''
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
@@ -67,4 +78,79 @@ jobs:
           name: po-puti-deploy-public-key
           path: ${{ runner.temp }}/po-puti-deploy.pub
           if-no-files-found: ignore
+          retention-days: 1
+
+  evidence:
+    if: github.event_name == 'workflow_dispatch' && inputs.evidence_certificate != ''
+    runs-on: ubuntu-24.04
+    environment:
+      name: production
+      deployment: false
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate the window and encryption recipient
+        env:
+          EVIDENCE_FROM: ${{ inputs.evidence_from }}
+          EVIDENCE_UNTIL: ${{ inputs.evidence_until }}
+          EVIDENCE_CERT: ${{ inputs.evidence_certificate }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY'
+          from datetime import datetime, timedelta
+          import os
+          import re
+          pattern = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
+          start, end = [os.environ[key] for key in ("EVIDENCE_FROM", "EVIDENCE_UNTIL")]
+          if not re.fullmatch(pattern, start) or not re.fullmatch(pattern, end):
+              raise SystemExit("Expected UTC timestamps with a Z suffix")
+          delta = datetime.fromisoformat(end) - datetime.fromisoformat(start)
+          if not timedelta(0) < delta <= timedelta(days=1):
+              raise SystemExit("Select an increasing window of at most 24 hours")
+          PY
+          printf '%s\n' "$EVIDENCE_CERT" > "$RUNNER_TEMP/evidence-recipient.pem"
+          openssl x509 -in "$RUNNER_TEMP/evidence-recipient.pem" -noout -checkend 0
+      - name: Read and encrypt aggregates without changing the VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          EVIDENCE_FROM: ${{ inputs.evidence_from }}
+          EVIDENCE_UNTIL: ${{ inputs.evidence_until }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/evidence-ssh"
+          trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/evidence-reader.py"' EXIT
+          test -n "$DEPLOY_USER"
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          python3 - > "$RUNNER_TEMP/evidence-reader.py" <<'PY'
+          from pathlib import Path
+          code = Path("deploy/monitoring/resources.py").read_text()
+          reader = Path("deploy/monitoring/vps-evidence.py").read_text()
+          print("import sys, types")
+          print("sys.modules['resources'] = types.ModuleType('resources')")
+          print(f"exec({code!r}, sys.modules['resources'].__dict__)")
+          print(f"exec(compile({reader!r}, 'vps-evidence.py', 'exec'))")
+          PY
+          port="${DEPLOY_PORT:-22}"
+          read_command="python3 -B - --since '$EVIDENCE_FROM' --until '$EVIDENCE_UNTIL'"
+          shell_command="if [ \"\$(id -u)\" -eq 0 ]; then exec $read_command; else exec sudo -n $read_command; fi"
+          timeout 90s ssh -T -i "$ssh_dir/key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 -- \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$shell_command" < "$RUNNER_TEMP/evidence-reader.py" |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+              -out "$RUNNER_TEMP/vps-evidence.cms" "$RUNNER_TEMP/evidence-recipient.pem"
+      - name: Upload encrypted evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: encrypted-vps-evidence
+          path: ${{ runner.temp }}/vps-evidence.cms
+          if-no-files-found: error
           retention-days: 1
