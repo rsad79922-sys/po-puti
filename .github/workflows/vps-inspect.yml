@@ -143,7 +143,7 @@ jobs:
           shell_command="if [ \"\$(id -u)\" -eq 0 ]; then exec $read_command; else exec sudo -n $read_command; fi"
           timeout 90s ssh -T -i "$ssh_dir/key" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 -- \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 -o ConnectionAttempts=3 -- \
             "$DEPLOY_USER@$DEPLOY_HOST" "$shell_command" < "$RUNNER_TEMP/evidence-reader.py" |
             openssl cms -encrypt -binary -aes-256-gcm -outform DER \
               -out "$RUNNER_TEMP/vps-evidence.cms" "$RUNNER_TEMP/evidence-recipient.pem"

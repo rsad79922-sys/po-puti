@@ -26,6 +26,7 @@ NGINX_ERRORS = {
 JOURNAL_EVENTS = {
     "scheduled_restart": "scheduled restart job",
     "main_process_exit": "main process exited",
+    "backend_started": "по пути api running at",
     "oom": "oom-kill",
     "health_failed": "health_failed",
     "slow_api": "[api-slow]",
@@ -177,13 +178,47 @@ def resource_history(since, until):
                     samples[stamp] = {
                         "checked_utc": stamp.isoformat(),
                         "cpu_idle_percent": cpu.get("idle"), "cpu_iowait_percent": cpu.get("iowait"),
-                        "cpu_steal_percent": cpu.get("steal"), "ram_available_kib": memory.get("kbavail"),
+                        "cpu_steal_percent": cpu.get("steal"), "ram_available_kib": memory.get("avail", memory.get("kbavail")),
+                        "ram_used_percent": memory.get("memused-percent"),
                         "load_1m": queue.get("ldavg-1"),
                     }
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
             read_errors += 1
     return {"source": "sysstat", "log_files": len(files), "read_errors": read_errors,
             "samples": [samples[stamp] for stamp in sorted(samples)]}
+
+
+def current_units():
+    fields = ("Id", "ActiveState", "ActiveEnterTimestamp", "Restart", "NRestarts")
+    monitored = (*UNITS, "po-puti-health.timer", "sysstat.service")
+    try:
+        result = subprocess.run(
+            ["systemctl", "--no-pager", "--timestamp=utc", "show",
+             *[option for field in fields for option in ("-p", field)], *monitored],
+            capture_output=True, text=True, timeout=8, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {"systemctl_exit": None, "units": {}}
+    states = {}
+    for block in result.stdout.split("\n\n"):
+        values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        unit = values.get("Id")
+        if unit in monitored:
+            states[unit] = {field: values.get(field) for field in fields if field != "Id"}
+    return {"systemctl_exit": result.returncode, "units": states}
+
+
+def tcp_totals():
+    names = {"ListenOverflows", "ListenDrops", "TCPReqQFullDoCookies",
+             "TCPReqQFullDrop", "TCPSynRetrans", "TCPTimeouts"}
+    try:
+        lines = Path("/proc/net/netstat").read_text(encoding="ascii").splitlines()
+    except OSError:
+        return {}
+    for header, data in zip(lines[::2], lines[1::2]):
+        if header.startswith("TcpExt:") and data.startswith("TcpExt:"):
+            return {key: int(value) for key, value in zip(header.split()[1:], data.split()[1:]) if key in names}
+    return {}
 
 
 def main():
@@ -202,6 +237,8 @@ def main():
         "kernel_journal": journal_summary(args.since, args.until, ["_TRANSPORT=kernel"]),
         "resource_history": resource_history(args.since, args.until),
         "current_resources": snapshot(Path("/")),
+        "current_units": current_units(),
+        "tcp_counters_since_boot": tcp_totals(),
     }, indent=2))
 
 
