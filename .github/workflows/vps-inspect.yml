@@ -128,7 +128,15 @@ jobs:
           ssh_dir="$RUNNER_TEMP/evidence-ssh"
           trap 'rm -rf "$ssh_dir" "$RUNNER_TEMP/evidence-reader.py"' EXIT
           test -n "$DEPLOY_USER"
-          bash deploy/prepare-ssh.sh "$ssh_dir"
+          for attempt in 1 2 3; do
+            if bash deploy/prepare-ssh.sh "$ssh_dir"; then
+              break
+            else
+              status=$?
+            fi
+            if [[ "$status" != 1 || "$attempt" == 3 ]]; then exit "$status"; fi
+            sleep 2
+          done
           python3 - > "$RUNNER_TEMP/evidence-reader.py" <<'PY'
           from pathlib import Path
           code = Path("deploy/monitoring/resources.py").read_text()

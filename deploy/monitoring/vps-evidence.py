@@ -188,9 +188,7 @@ def resource_history(since, until):
             "samples": [samples[stamp] for stamp in sorted(samples)]}
 
 
-
-def nginx_inventory():
-    config_dir = Path("/etc/nginx")
+def nginx_inventory(config_dir=Path("/etc/nginx")):
     files = [config_dir / "nginx.conf", *config_dir.glob("sites-enabled/*"),
              *config_dir.glob("conf.d/*.conf")]
     domains, proxy_timeouts = set(), {}
@@ -198,17 +196,18 @@ def nginx_inventory():
         try:
             if not file.is_file() or file.stat().st_size > 1_048_576:
                 continue
-            config = re.sub(r"(?m)^[ \\t]*#.*$", "", file.read_text(encoding="utf-8", errors="replace"))
+            config = re.sub(r"(?m)^[ \t]*#.*$", "", file.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
-        for line in re.findall(r"(?m)^[ \\t]*server_name[ \\t]+([^;#]+);", config):
+        for line in re.findall(r"(?m)^[ \t]*server_name[ \t]+([^;#]+);", config):
             domains.update(name.lower() for name in line.split()
-                           if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*\\.[a-zA-Z]{2,}", name))
+                           if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]*\.[a-zA-Z]{2,}", name))
         if "vputipoputka.ru" in config:
-            for name, value in re.findall(r"(?m)^[ \\t]*proxy_(connect|send|read)_timeout[ \\t]+(\\d+[hmsd]?);", config):
+            for name, value in re.findall(r"(?m)^[ \t]*proxy_(connect|send|read)_timeout[ \t]+(\d+[hmsd]?);", config):
                 proxy_timeouts.setdefault(name, set()).add(value)
     return {"server_names": sorted(domains),
             "po_puti_configured_proxy_timeouts": {key: sorted(values) for key, values in proxy_timeouts.items()}}
+
 
 def current_units():
     fields = ("Id", "ActiveState", "ActiveEnterTimestamp", "Restart", "NRestarts")
