@@ -65,7 +65,12 @@ def load_targets(path):
     if not isinstance(targets, list) or not targets:
         raise ValueError("targets must be a non-empty list")
     for item in targets:
+        if not isinstance(item, dict) or not all(isinstance(item.get(key), str) for key in ("name", "url", "expect")):
+            raise ValueError("each target needs a name, URL and response check")
         label, address, expect = item["name"], urlsplit(item["url"]), item["expect"]
+        marker = item.get("contains", "")
+        if not isinstance(marker, str) or (marker and expect != "html"):
+            raise ValueError("contains is an optional UTF-8 string for HTML responses")
         if not TAG.fullmatch(label) or label in labels:
             raise ValueError("invalid or duplicate target label")
         if (address.scheme != "https" or not address.hostname or address.username is not None
@@ -77,7 +82,7 @@ def load_targets(path):
     return targets
 
 
-def classify(exit_code, meta, body, expect):
+def classify(exit_code, meta, body, expect, marker=b''):
     if exit_code:
         if exit_code == 28:
             if meta.get("time_starttransfer"):
@@ -99,7 +104,7 @@ def classify(exit_code, meta, body, expect):
 
     mime = (meta.get("content_type") or "").split(";", 1)[0].strip().lower()
     if expect == "html":
-        if mime == "text/html" and b"<html" in body[:4096].lower():
+        if mime == "text/html" and b"<html" in body[:4096].lower() and marker in body:
             return "ok"
         return "unexpected_body"
 
@@ -132,7 +137,7 @@ def measure(target, vantage):
         exit_code = result.returncode
         body, _, encoded = result.stdout.rpartition(b"\n")
         meta = json.loads(encoded)
-        outcome = classify(exit_code, meta, body, target["expect"])
+        outcome = classify(exit_code, meta, body, target["expect"], target.get("contains", "").encode("utf-8"))
     except (OSError, ValueError, UnicodeError, subprocess.TimeoutExpired):
         pass
     return {
@@ -262,7 +267,7 @@ def run(args):
     webhook = os.environ.get("POPUTI_MONITOR_WEBHOOK_URL")
     if webhook:
         address = urlsplit(webhook)
-        if address.scheme != "https" or not address.hostname or address.username is not None:
+        if address.scheme != "https" or not address.hostname or address.username is not None or address.fragment:
             raise ValueError("webhook must use HTTPS and cannot embed HTTP auth")
     args.db.parent.mkdir(parents=True, exist_ok=True)
     with args.db.with_suffix(args.db.suffix + ".lock").open("a") as lock:

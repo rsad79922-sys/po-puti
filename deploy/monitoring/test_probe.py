@@ -1,6 +1,9 @@
 from contextlib import closing
 import json
+from pathlib import Path
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -15,7 +18,11 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(probe.classify(0, meta, b'{"ok":false,"backend":"sqlite"}', "sqlite-health"), "unhealthy")
         self.assertEqual(probe.classify(0, meta, b'{"ok":true}', "sqlite-health"), "unhealthy")
         self.assertEqual(probe.classify(0, meta, b"not-json", "sqlite-health"), "unexpected_body")
-        self.assertEqual(probe.classify(0, meta, b"<html>proxy page</html>", "html"), "unexpected_body")
+        html_meta = {**meta, "content_type": "text/html"}
+        marker = b'<div id="app"'
+        self.assertEqual(probe.classify(0, html_meta, b"<html>proxy page</html>", "html", marker),
+                         "unexpected_body")
+        self.assertEqual(probe.classify(0, html_meta, b'<html><div id="app"></div></html>', "html", marker), "ok")
 
     def test_distinguishes_http_and_transport(self):
         with closing(sqlite3.connect(":memory:")) as db:
@@ -79,10 +86,6 @@ class ProbeTest(unittest.TestCase):
         self.assertNotIn("example-private-value", json.dumps(row))
 
     def test_export_is_read_only(self):
-        from pathlib import Path
-        import subprocess
-        import sys
-
         with tempfile.TemporaryDirectory() as temp_dir:
             db_path = Path(temp_dir, "checks.sqlite")
             with closing(sqlite3.connect(db_path)) as db:
@@ -92,7 +95,7 @@ class ProbeTest(unittest.TestCase):
                     probe.record(db, self.sample(stamp * 45_000, outcome), 45)
                 db.commit()
             original = db_path.read_bytes()
-            export = subprocess.run([sys.executable, "-B", "probe.py", "export", "--db", str(db_path)],
+            export = subprocess.run([sys.executable, "-B", probe.__file__, "export", "--db", str(db_path)],
                                     capture_output=True, check=True, text=True)
             data = json.loads(export.stdout)
             self.assertEqual(data["failed_sample_span_seconds"], 0)

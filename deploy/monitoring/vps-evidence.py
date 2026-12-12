@@ -206,7 +206,7 @@ def nginx_inventory(config_dir=Path("/etc/nginx")):
             for name, value in re.findall(r"(?m)^[ \t]*proxy_(connect|send|read)_timeout[ \t]+(\d+[hmsd]?);", config):
                 proxy_timeouts.setdefault(name, set()).add(value)
     return {"server_names": sorted(domains),
-            "po_puti_configured_proxy_timeouts": {key: sorted(values) for key, values in proxy_timeouts.items()}}
+            "app_configured_proxy_timeouts": {key: sorted(values) for key, values in proxy_timeouts.items()}}
 
 
 def current_units():
