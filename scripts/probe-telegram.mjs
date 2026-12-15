@@ -47,6 +47,19 @@ if(process.argv[2]){
  const rules=result.stdout||'';
  const mayFilter=result.status===0?(!rules.includes('-P OUTPUT ACCEPT')||/^-A OUTPUT /m.test(rules)):null;
  console.log('TELEGRAM_OUTBOUND_FILTER_CHECK',JSON.stringify({localOutputFilterMayRestrictConnections:mayFilter}));
+ try{
+  const address=(await lookup('api.telegram.org',{family:4})).address;
+  const result=spawnSync('ip',['-j','route','get',address],{encoding:'utf8',timeout:5000});
+  const routes=JSON.parse(result.stdout||'[]');
+  console.log('TELEGRAM_ROUTE_CHECK',JSON.stringify({routeAvailable:result.status===0&&routes.length>0,blockedRoute:routes.some(r=>['blackhole','unreachable','prohibit','throw'].includes(r.type))}));
+ }catch{console.log('TELEGRAM_ROUTE_CHECK',JSON.stringify({checkAvailable:false}))}
+ const nft=spawnSync('nft',['-j','list','ruleset'],{encoding:'utf8',timeout:5000});
+ try{
+  const rules=JSON.parse(nft.stdout||'{}').nftables||[];
+  const outputs=rules.flatMap(r=>r.chain?.hook==='output'?[r.chain]:[]);
+  const filter=outputs.some(c=>c.policy==='drop'||rules.some(r=>r.rule?.family===c.family&&r.rule?.table===c.table&&r.rule?.chain===c.name));
+  console.log('TELEGRAM_NFT_OUTPUT_CHECK',JSON.stringify({checkAvailable:nft.status===0,outputRestrictionPossible:filter}));
+ }catch{console.log('TELEGRAM_NFT_OUTPUT_CHECK',JSON.stringify({checkAvailable:false}))}
 }
 {
  const result=spawnSync('curl',['-6','--noproxy','*','--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
