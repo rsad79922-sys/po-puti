@@ -25,8 +25,8 @@ export function enqueueCommunityRide(life,reference,origin,{platforms=['telegram
 export function createCommunityPublications(life,{env=process.env,privacy,describeRide,transport=communityPublicationTransport({env})}={}){
  const {get,all,run,tx,clock}=life,config=publicationConfiguration(env);
  let timer=null,inFlight=null,stopped=false,lastCatchup=0;
- function enqueue(rideId){
-  return enqueueCommunityRide(life,rideId,env.PUBLIC_ORIGIN);
+ function enqueue(rideId,options){
+  return enqueueCommunityRide(life,rideId,env.PUBLIC_ORIGIN,options);
  }
  function snapshot(job){
   const reference=new URL('/',env.PUBLIC_ORIGIN);reference.searchParams.set('utm_source',job.platform);reference.searchParams.set('utm_medium','community');reference.searchParams.set('publication',job.id);reference.hash='/ride/'+encodeURIComponent(job.ride_id);

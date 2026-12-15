@@ -5,19 +5,22 @@ export function publicationConfiguration(env=process.env){
  const vkGroup=String(env.VK_PUBLICATION_GROUP_ID||env.VK_GROUP_ID||'');
  return {
   telegram:{ready:!!(origin&&/^\d+:[\w-]{25,}$/.test(env.TELEGRAM_BOT_TOKEN||'')&&/^(?:-\d{1,20}|@[A-Za-z0-9_]{5,32})$/.test(telegramTarget)),target:telegramTarget},
-  vk:{ready:!!(origin&&env.VK_WALL_TOKEN&&/^\d{1,15}$/.test(vkGroup)&&Number(vkGroup)>0),target:'-'+vkGroup},
+  vk:{ready:!!(origin&&(env.VK_WALL_TOKEN||/^\d{1,20}$/.test(env.VK_OAUTH_CLIENT_ID||''))&&/^\d{1,15}$/.test(vkGroup)&&Number(vkGroup)>0),target:'-'+vkGroup},
  };
 }
-export function communityPublicationTransport({env=process.env,fetcher=fetch}={}){
+export function communityPublicationTransport({env=process.env,fetcher=fetch,getVkToken,onVkAuthFailure}={}){
  async function request(platform,method,body){
+  let vkToken=env.VK_WALL_TOKEN;
+  if(platform==='vk'&&getVkToken)try{vkToken=await getVkToken();if(!vkToken)throw Error();}catch{return {ok:false,code:'vk_authorization_required',retry:true,ambiguous:false,retryAfter:300};}
   let response;
   try{
-   response=await fetcher(platform==='telegram'?'https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method:'https://api.vk.com/method/'+method,{method:'POST',headers:{'content-type':platform==='telegram'?'application/json':'application/x-www-form-urlencoded'},body:platform==='telegram'?JSON.stringify(body):new URLSearchParams(Object.entries({v:env.VK_API_VERSION||'5.199',access_token:env.VK_WALL_TOKEN,...body}).map(([k,v])=>[k,String(v)])),redirect:'error',signal:AbortSignal.timeout(6000)});
+   response=await fetcher(platform==='telegram'?'https://api.telegram.org/bot'+env.TELEGRAM_BOT_TOKEN+'/'+method:'https://api.vk.com/method/'+method,{method:'POST',headers:{'content-type':platform==='telegram'?'application/json':'application/x-www-form-urlencoded'},body:platform==='telegram'?JSON.stringify(body):new URLSearchParams(Object.entries({v:env.VK_API_VERSION||'5.199',access_token:vkToken,...body}).map(([k,v])=>[k,String(v)])),redirect:'error',signal:AbortSignal.timeout(6000)});
   }catch(error){const causes=error?.cause?.errors||[error?.cause],safe=causes.length>0&&causes.every(c=>['ENOTFOUND','ECONNREFUSED','ENETUNREACH','EHOSTUNREACH','EAI_AGAIN','UND_ERR_CONNECT_TIMEOUT'].includes(c?.code)||c?.code==='ETIMEDOUT'&&c.syscall==='connect');return {ok:false,code:'network',retry:true,ambiguous:!safe,retryAfter:30};}
   let data;try{const raw=await response.text();if(raw.length>2000000)throw Error();data=JSON.parse(raw)}catch{return {ok:false,code:'invalid_response',retry:true,ambiguous:true,retryAfter:30};}
   if(platform==='telegram'&&data.ok===true||platform==='vk'&&!data.error&&Object.hasOwn(data,'response'))return {ok:true,value:platform==='telegram'?data.result:data.response};
   if(platform==='telegram'&&method==='editMessageText'&&data.error_code===400&&String(data.description).toLowerCase().includes('message is not modified'))return {ok:true,unchanged:true};
   const code=Number(platform==='telegram'?data.error_code||response.status:data.error?.error_code||response.status);
+  if(platform==='vk'&&getVkToken&&code===5){try{await onVkAuthFailure?.(vkToken)}catch{}return {ok:false,code:'vk_authorization_required',retry:true,ambiguous:false,retryAfter:60};}
   return {ok:false,code:Number.isInteger(code)?'api_'+code:'provider_rejected',retry:response.status>=500||[1,6,9,10,29,429].includes(code),throttle:platform==='telegram'?code===429:[6,9,29].includes(code),ambiguous:response.status>=500,retryAfter:Math.min(86400,Math.max(1,Number(data.parameters?.retry_after)||30))};
  }
  function tgPayload(job,snapshot){return {chat_id:job.target,text:snapshot.text,reply_markup:{inline_keyboard:snapshot.buttons},link_preview_options:{is_disabled:true}};}
@@ -47,4 +50,16 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch}={}
   return {ok:false,code:posts.length>1?'multiple_remote_matches':'post_not_found',retry:false};
  }
  return {create,edit,verify,reconcile,inspect:request};
+}
+export async function validateVkPublicationToken(token,groupId,{fetcher=fetch}={}){
+ const transport=communityPublicationTransport({env:{VK_WALL_TOKEN:token},fetcher});
+ const fail=code=>Object.assign(Error('VK authorization failed; credentials redacted'),{publicationCode:code});
+ async function inspect(method,body={}){const r=await transport.inspect('vk',method,body);if(!r.ok)throw fail('vk_'+r.code);return r.value;}
+ let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
+ if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
+ const permissions=await inspect('account.getAppPermissions');if(!Number.isSafeInteger(permissions)||(permissions&8192)!==8192)throw fail('vk_wall_scope_required');
+ const response=await inspect('groups.getById',{group_id:groupId,fields:'can_post'}),groups=Array.isArray(response)?response:response?.groups||[];
+ if(!groups.some(g=>String(g.id)===groupId&&g.is_admin))throw fail('vk_community_admin_rights_required');
+ await inspect('wall.get',{owner_id:'-'+groupId,filter:'owner',count:1});
+ return true;
 }

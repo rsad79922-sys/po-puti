@@ -29,6 +29,8 @@ import {migrateBots} from './bots-schema.mjs';
 import {createBots} from './bots.mjs';
 import {migrateCommunityPublications} from './community-publications-schema.mjs';
 import {createCommunityPublications} from './community-publications.mjs';
+import {communityPublicationTransport} from './community-publications-transport.mjs';
+import {createVkPublicationOAuth} from './vk-publication-oauth.mjs';
 import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
 process.umask(0o077);
@@ -269,8 +271,18 @@ function searchPrivate(params,size=50){
   const privateRides=rows("SELECT r.*, (SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted') occupied_seats FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.created<=? AND (r.date,r.time,r.id)>(?,?,?) AND r.cancelled=0 AND r.moderation_blocked=0 AND u.blocked_at IS NULL AND (r.departure_at>? OR (r.departure_at IS NULL AND r.date>=?)) AND (?='' OR casefold(r.origin)=casefold(?)) AND (?='' OR casefold(r.destination)=casefold(?)) AND (?='' OR r.date=?) AND r.seats-(SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted')>=? ORDER BY r.date,r.time,r.id LIMIT ? OFFSET ?",cursor.asOf,cursor.date,cursor.time,cursor.id,now(),isoDay(),sourceFrom,sourceFrom,sourceTo,sourceTo,date,date,seats,size+1,offset).map(r=>({type:'private_ride',...publicRide(r)}));
  const last=privateRides[size-1];return {items:privateRides.slice(0,size),nextCursor:privateRides.length>size?Buffer.from(JSON.stringify({date:last.date,time:last.time,id:last.id,asOf:cursor.asOf})).toString('base64url'):null};
 }
-const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide});
+const vkPublicationOAuth=await createVkPublicationOAuth(life,{dataDir:DATA,onConnected:async()=>{
+ const groupId=String(process.env.VK_PUBLICATION_GROUP_ID||process.env.VK_GROUP_ID),target='-'+groupId;
+ transaction(()=>{
+  run('UPDATE community_publication_settings SET enabled=CASE WHEN target=? AND enabled_at>0 THEN enabled ELSE 1 END,enabled_at=CASE WHEN target=? AND enabled_at>0 THEN enabled_at ELSE ? END,target=?,public_url=? WHERE platform=\'vk\'',target,target,now(),target,'https://vk.com/club'+groupId);
+  run("UPDATE community_publications SET status='retry',next_attempt=0,attempts=0,last_error='' WHERE platform='vk' AND target=? AND status='failed' AND last_error IN ('vk_authorization_required','api_5')",target);
+  life.audit(null,'community_publication','vk','oauth_connect',null,{target},'Администратор сообщества подтвердил серверную авторизацию ВКонтакте');
+ });
+ const rideId=process.env.VK_OAUTH_VERIFY_RIDE_ID;if(rideId&&q('SELECT id FROM rides WHERE id=?',rideId)&&q("SELECT enabled FROM community_publication_settings WHERE platform='vk'")?.enabled)communityPublications.enqueue(rideId,{platforms:['vk']});
+}});
+const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:token=>vkPublicationOAuth.invalidate(token)})});
 communityPublications.start();
+vkPublicationOAuth.start();
 const bots=createBots(life,{privacy,communityPublications,search:searchPrivate,places:query=>roadRouter.places(query,{cityOnly:true}),call:async(user,path,method,data,source)=>{
  if(!/^\/api\/(?:rides(?:\/[\w-]+\/cancel)?|requests(?:\/[\w-]+\/(?:accept|reject|cancel))?|routes\/estimate|messages)$/.test(path))throw jsonError('Недопустимая операция бота',403);
  const req={method,url:path,headers:{},socket:{remoteAddress:'bot'},[BOT_ACTOR]:user.id,[BOT_PLATFORM]:source.platform};return handleApi(req,{setHeader(){}},path,data);
@@ -503,6 +515,7 @@ const server=http.createServer(async(req,res)=>{
  }
   if(req.method==='OPTIONS'){res.writeHead(origin&&!originAllowed?403:204);res.end();return;}
   if(origin&&!originAllowed&&reqUrl.pathname.startsWith('/api/'))throw jsonError('Origin не разрешён',403);
+  if(vkPublicationOAuth.matches(reqUrl.pathname)&&await vkPublicationOAuth.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-oauth:'+clientIp(req))}))return;
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
   if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};const output=await handleApi(req,res,reqUrl.pathname,data);if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}
   if(req.method==='GET'||req.method==='HEAD')return await serveStatic(req,res,reqUrl.pathname);
@@ -514,7 +527,7 @@ server.headersTimeout=10000;
 server.keepAliveTimeout=5000;
 server.maxRequestsPerSocket=1000;
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
- if(stopping)return;stopping=true;clearInterval(lifecycleTimer);const botsStopped=Promise.all([bots.stop(),communityPublications.stop()]);
+ if(stopping)return;stopping=true;clearInterval(lifecycleTimer);const botsStopped=Promise.all([bots.stop(),communityPublications.stop(),vkPublicationOAuth.stop()]);
  const deadline=setTimeout(()=>process.exit(1),15000);deadline.unref();
  server.close(async()=>{await botsStopped;if(pushInFlight)await pushInFlight;busCache.close();database.close();clearTimeout(deadline);process.exit(0)});
  server.closeIdleConnections();

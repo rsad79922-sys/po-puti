@@ -12,7 +12,11 @@ on:
         required: false
         default: diagnose
         type: choice
-        options: [diagnose, configure]
+        options: [diagnose, configure, prepare-vk-oauth]
+      vk_application_id:
+        description: Owner's public VK application ID for server-side authorization
+        required: false
+        type: string
       telegram_target:
         description: Public Telegram channel URL or @username (private IDs belong in production secret)
         required: false
@@ -64,13 +68,14 @@ jobs:
           import {readFileSync,writeFileSync} from 'node:fs';
           const inputs=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).inputs;
           if(!['both','telegram','vk'].includes(inputs.channels))throw Error('Invalid channel selection');
-          writeFileSync(process.argv[2],JSON.stringify({channels:inputs.channels,telegramTarget:inputs.telegram_target||process.env.TELEGRAM_TARGET_SECRET,telegramToken:process.env.TELEGRAM_TOKEN,vkWallToken:process.env.VK_WALL_TOKEN,vkGroupId:process.env.VK_GROUP,rideReference:inputs.ride_reference||''}),{mode:0o600,flag:'wx'});
+          writeFileSync(process.argv[2],JSON.stringify({channels:inputs.channels,telegramTarget:inputs.telegram_target||process.env.TELEGRAM_TARGET_SECRET,telegramToken:process.env.TELEGRAM_TOKEN,vkWallToken:process.env.VK_WALL_TOKEN,vkGroupId:process.env.VK_GROUP,vkApplicationId:inputs.vk_application_id||'',rideReference:inputs.ride_reference||''}),{mode:0o600,flag:'wx'});
           JS
           stage="/var/lib/po-puti-bots-setup/community-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
           host="$DEPLOY_USER@$DEPLOY_HOST"
           ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "install -d -m 0700 '$stage/server' '$stage/deploy'"
-          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs deploy/configure-community-publications.mjs "$host:$stage/deploy/"
-          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs server/community-publications.mjs server/community-publications-transport.mjs server/lifecycle.mjs "$host:$stage/server/"
-          case "$CONFIGURE_OPERATION" in diagnose) check_flag=' --check' ;; configure) check_flag='' ;; *) exit 2 ;; esac
-          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/configure-community-publications.mjs'$check_flag" < "$ssh_dir/input.json"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs deploy/configure-community-publications.mjs deploy/prepare-vk-publications-oauth.mjs "$host:$stage/deploy/"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs server/community-publications.mjs server/community-publications-transport.mjs server/vk-publication-oauth.mjs server/lifecycle.mjs "$host:$stage/server/"
+          operator='configure-community-publications.mjs'
+          case "$CONFIGURE_OPERATION" in diagnose) check_flag=' --check' ;; configure) check_flag='' ;; prepare-vk-oauth) check_flag=''; operator='prepare-vk-publications-oauth.mjs' ;; *) exit 2 ;; esac
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/$operator'$check_flag" < "$ssh_dir/input.json"
