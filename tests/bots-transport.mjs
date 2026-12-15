@@ -13,6 +13,7 @@ assert.equal(last.body.reply_markup.inline_keyboard[0][0].callback_data,'ride:12
 assert.deepEqual(await transport({body:{response:123}}).send(vk,message,81),{ok:true});
 assert.equal(Number(last.body.random_id),81);assert.equal(last.body.access_token,env.VK_BOT_TOKEN);assert.equal(JSON.parse(last.body.keyboard).buttons[0][0].action.type,'text');
 assert.equal(last.url,'https://api.vk.com/method/messages.send');
+assert.equal(botKeyboard('vk',[[{label:'Длинное название города или автомобиля '.repeat(3),cmd:'usecar'}]]).buttons[0][0].action.label.length,40,'VK labels fit the platform limit');
 let result=await transport({status:429,body:{ok:false,error_code:429,parameters:{retry_after:44}}}).send(tg,message,81);
 assert.equal(result.retry,true);assert.equal(result.throttle,true);assert.equal(result.retryAfter,44);
 result=await transport(()=>{throw Error('response lost')}).send(tg,message,81);assert.equal(result.ambiguous,true);assert.equal(result.retry,false);

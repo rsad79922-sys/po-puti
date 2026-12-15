@@ -27,7 +27,7 @@ export function decodeBotUpdate(platform,body,headers,env=process.env) {
 }
 export function botKeyboard(platform,rows,menu=false) {
  if(platform==='telegram')return menu?{keyboard:rows.map(row=>row.map(b=>({text:b.label}))),resize_keyboard:true}:{inline_keyboard:rows.map(row=>row.map(b=>({text:b.label,...(b.url?{url:b.url}:{callback_data:b.cmd})})))};
- return {inline:!menu,one_time:false,buttons:rows.map(row=>row.map(b=>({action:b.url?{type:'open_link',link:b.url,label:b.label}:{type:'text',label:b.label,payload:JSON.stringify({cmd:b.cmd})},...(b.url?{}:{color:'secondary'})})))};
+ return {inline:!menu,one_time:false,buttons:rows.map(row=>row.map(b=>({action:b.url?{type:'open_link',link:b.url,label:b.label.slice(0,40)}:{type:'text',label:b.label.slice(0,40),payload:JSON.stringify({cmd:b.cmd})},...(b.url?{}:{color:'secondary'})})))};
 }
 export function botTransport({env=process.env,fetcher=fetch}={}) {
  const configured=botConfiguration(env);
