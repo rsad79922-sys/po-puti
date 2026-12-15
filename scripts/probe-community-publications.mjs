@@ -9,6 +9,8 @@ const db=new DatabaseSync(join(config.DATA_DIR||'/var/lib/po-puti','po-puti.sqli
 try{
  const table=name=>!!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name);
  const recent=db.prepare('SELECT count(*) n FROM rides WHERE created>=?').get(since).n;
+ const candidates=db.prepare("SELECT r.id FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.created>=? AND r.cancelled=0 AND r.moderation_blocked=0 AND u.blocked_at IS NULL AND NOT EXISTS(SELECT 1 FROM account_deletions d WHERE d.user_id=r.driver_id) AND r.departure_at>? AND r.seats-(SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted')>0 ORDER BY r.created DESC LIMIT 2").all(since,Date.now());
+ console.log('COMMUNITY_REAL_RIDE_CANDIDATE',JSON.stringify({unique:candidates.length===1,multiple:candidates.length>1,publicUrl:candidates.length===1&&/^https:\/\/[^/]+$/.test(config.PUBLIC_ORIGIN||'')?config.PUBLIC_ORIGIN+'/#/ride/'+encodeURIComponent(candidates[0].id):null}));
  const events=table('bot_ride_events')?db.prepare('SELECT done,count(*) n FROM bot_ride_events WHERE created>=? GROUP BY done').all(since):[];
  const subscribers=table('bot_route_subscriptions')?db.prepare('SELECT count(*) n FROM bot_route_subscriptions WHERE active=1 AND expires>?').get(Date.now()).n:0;
  console.log('COMMUNITY_PUBLICATION_PIPELINE',JSON.stringify({recentRidesExist:recent>0,rideEventsExist:events.some(e=>e.n>0),rideEventsProcessed:events.some(e=>e.done===1&&e.n>0),activeRouteSubscribersExist:subscribers>0,publicPublisherInstalled:existsSync('/opt/po-puti/server/community-publications.mjs'),publicQueueInstalled:table('community_publications')}));
