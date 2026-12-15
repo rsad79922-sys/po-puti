@@ -1,0 +1,76 @@
+name: Configure community ride publications
+on:
+  workflow_dispatch:
+    inputs:
+      channels:
+        description: Communities to connect
+        required: true
+        type: choice
+        options: [both, telegram, vk]
+      operation:
+        description: Verify permissions or configure publishing
+        required: false
+        default: diagnose
+        type: choice
+        options: [diagnose, configure]
+      telegram_target:
+        description: Public Telegram channel URL or @username (private IDs belong in production secret)
+        required: false
+        type: string
+      ride_reference:
+        description: Public URL or ID of the owner's real ride for live publication verification
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: po-puti-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  configure:
+    needs: verify
+    if: github.ref == 'refs/heads/main' || inputs.operation == 'diagnose'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify provider roles and configure real community publications on the existing VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          TELEGRAM_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_TARGET_SECRET: ${{ secrets.POPUTI_TELEGRAM_PUBLICATION_CHAT_ID }}
+          VK_WALL_TOKEN: ${{ secrets.POPUTI_VK_WALL_TOKEN }}
+          VK_GROUP: ${{ secrets.POPUTI_VK_GROUP_ID }}
+          CONFIGURE_OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/community-publications-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          test "$DEPLOY_USER" = root
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          node --input-type=module - "$ssh_dir/input.json" <<'JS'
+          import {readFileSync,writeFileSync} from 'node:fs';
+          const inputs=JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')).inputs;
+          if(!['both','telegram','vk'].includes(inputs.channels))throw Error('Invalid channel selection');
+          writeFileSync(process.argv[2],JSON.stringify({channels:inputs.channels,telegramTarget:inputs.telegram_target||process.env.TELEGRAM_TARGET_SECRET,telegramToken:process.env.TELEGRAM_TOKEN,vkWallToken:process.env.VK_WALL_TOKEN,vkGroupId:process.env.VK_GROUP,rideReference:inputs.ride_reference||''}),{mode:0o600,flag:'wx'});
+          JS
+          stage="/var/lib/po-puti-bots-setup/community-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "install -d -m 0700 '$stage/server' '$stage/deploy'"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs deploy/configure-community-publications.mjs "$host:$stage/deploy/"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs server/community-publications.mjs server/community-publications-transport.mjs server/lifecycle.mjs "$host:$stage/server/"
+          case "$CONFIGURE_OPERATION" in diagnose) check_flag=' --check' ;; configure) check_flag='' ;; *) exit 2 ;; esac
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/configure-community-publications.mjs'$check_flag" < "$ssh_dir/input.json"

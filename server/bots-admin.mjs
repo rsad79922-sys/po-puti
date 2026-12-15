@@ -13,6 +13,7 @@ export function botsAdmin(c) {
    operations:all('SELECT platform,kind,count(*) count FROM bot_operations GROUP BY platform,kind'),
    queues:all('SELECT status,count(*) count FROM bot_outbox GROUP BY status'),
    worker:get("SELECT * FROM background_state WHERE name='bots'"),
+   publications:c.communityPublications?.summary()||null,
    templates:kinds.map(kind=>({kind,body:get('SELECT body FROM bot_templates WHERE kind=?',kind)?.body||''})),
    broadcasts:all('SELECT * FROM bot_broadcasts ORDER BY created DESC LIMIT 20'),
    campaigns:all(`SELECT c.*,(SELECT count(*) FROM bot_visits v WHERE v.code=c.code) clicks,(SELECT count(*) FROM bot_identity_sources s WHERE s.code=c.code) botStarts,(SELECT count(*) FROM bot_attributions a WHERE a.code=c.code AND a.is_new=1) newUsers,(SELECT count(DISTINCT r.driver_id) FROM rides r JOIN bot_attributions a ON a.user_id=r.driver_id WHERE a.code=c.code AND r.created>=a.created) drivers,(SELECT count(*) FROM rides r JOIN bot_attributions a ON a.user_id=r.driver_id WHERE a.code=c.code AND r.created>=a.created) rides,(SELECT count(*) FROM requests q JOIN bot_attributions a ON a.user_id=q.user_id WHERE a.code=c.code AND q.created>=a.created) bookings FROM bot_campaigns c ORDER BY c.created DESC LIMIT 100`).map(x=>({...x,links:c.campaignLinks(x.code)})),
@@ -31,7 +32,16 @@ export function botsAdmin(c) {
   }
   if(method!=='POST')throw fail('Маршрут администрирования ботов не найден',404);
   const reason=typeof data.reason==='string'?data.reason.trim():'';if(!reason||reason.length>1000)throw fail('Укажите основание изменения (до 1000 символов)');
+  if(route==='/api/admin/bots/publications/enqueue'){
+   if(!c.communityPublications)throw fail('Модуль публикаций не установлен',503);
+   const items=c.communityPublications.enqueue(String(data.rideId||''));audit(user,'community_publication',items[0]?.ride_id||'existing_ride','enqueue',null,{count:items.length},reason);return {items};
+  }
   return tx(()=>{
+   if(route==='/api/admin/bots/publications/channel'||route==='/api/admin/bots/publications/retry'){
+    if(!c.communityPublications)throw fail('Модуль публикаций не установлен',503);
+    const result=route.endsWith('/channel')?c.communityPublications.toggle(data.platform,data.enabled):c.communityPublications.retry(String(data.id));
+    audit(user,'community_publication',String(data.id||data.platform),route.endsWith('/channel')?'toggle':'retry',null,route.endsWith('/channel')?{enabled:data.enabled}:{retry:true},reason);return result;
+   }
    if(route==='/api/admin/bots/channel') {
     if(!['telegram','vk'].includes(data.platform)||typeof data.enabled!=='boolean')throw fail('Выберите платформу и состояние');
     if(data.enabled&&!c.configured[data.platform])throw fail('Сначала настройте защищённые переменные окружения для этой платформы',409);
