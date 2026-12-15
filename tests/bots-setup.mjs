@@ -3,7 +3,7 @@ import {mkdtemp,readFile,writeFile,rm,chmod,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {prepareBotCredentials,writeBotEnv,registerBotProviders,enableBotChannels} from '../deploy/configure-bots.mjs';
+import {prepareBotCredentials,writeBotEnv,registerBotProviders,enableBotChannels,safeBotSetupFailure} from '../deploy/configure-bots.mjs';
 
 const calls=[],telegramToken='123456:'+'x'.repeat(35),vkToken='vk1.'+'y'.repeat(40);
 const fetcher=async(url,options)=>{
@@ -17,6 +17,17 @@ assert.equal(values.TELEGRAM_BOT_USERNAME,'poputi_fixture_bot');assert.equal(val
 assert(!calls.some(c=>c.method==='setWebhook'),'credential validation does not change callbacks');
 await assert.rejects(prepareBotCredentials({telegramToken:'unsafe\nvalue'},{fetcher}),/format/);
 await assert.rejects(prepareBotCredentials({vkToken,vkGroupId:'-1'},{fetcher}),/Invalid/);
+for(const [fetcher,expected] of [
+ [async()=>new Response(JSON.stringify({error:{error_code:5,error_msg:'PRIVATE '+vkToken,request_params:[{key:'access_token',value:vkToken}]}})),'groups.getCallbackConfirmationCode: api_5'],
+ [async()=>new Response('PRIVATE '+vkToken,{status:401}),'groups.getCallbackConfirmationCode: http_401'],
+ [async()=>{throw new DOMException('PRIVATE '+vkToken,'TimeoutError')},'groups.getCallbackConfirmationCode: timeout'],
+ [async()=>{throw Error('https://api.vk.com/?access_token='+vkToken)},'groups.getCallbackConfirmationCode: network'],
+ [async()=>new Response('PRIVATE '+vkToken),'groups.getCallbackConfirmationCode: invalid_response']
+]){
+ let failure;try{await prepareBotCredentials({vkToken,vkGroupId:'1234'},{fetcher})}catch(error){failure=error}
+ assert(failure);assert.equal(safeBotSetupFailure(failure),expected);assert(!String(failure).includes(vkToken));assert(!safeBotSetupFailure(failure).includes(vkToken));
+}
+assert.equal(safeBotSetupFailure(Error('PRIVATE '+vkToken)),'unexpected_error');
 const dir=await mkdtemp(join(tmpdir(),'poputi-bots-setup-'));
 try{
  const file=join(dir,'private.env'),backup=join(dir,'backups');

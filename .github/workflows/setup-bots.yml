@@ -7,6 +7,12 @@ on:
         required: true
         type: choice
         options: [both, telegram, vk]
+      operation:
+        description: Configure providers or check credentials without changing settings
+        required: false
+        default: configure
+        type: choice
+        options: [configure, diagnose]
 permissions:
   contents: read
 concurrency:
@@ -17,7 +23,7 @@ jobs:
     uses: ./.github/workflows/verify.yml
   configure:
     needs: verify
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || inputs.operation == 'diagnose'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 10
@@ -37,6 +43,7 @@ jobs:
           VK_TOKEN: ${{ secrets.POPUTI_VK_BOT_TOKEN }}
           VK_GROUP: ${{ secrets.POPUTI_VK_GROUP_ID }}
           BOT_CHANNEL: ${{ inputs.channel }}
+          BOT_OPERATION: ${{ inputs.operation || 'configure' }}
         run: |
           set -euo pipefail
           umask 077
@@ -47,11 +54,14 @@ jobs:
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           node --input-type=module - "$ssh_dir/input.json" <<'JS'
           import {writeFileSync} from 'node:fs';
+          import {prepareBotCredentials,safeBotSetupFailure} from './deploy/configure-bots.mjs';
           const channel=process.env.BOT_CHANNEL;
           if(!['both','telegram','vk'].includes(channel))throw Error('Unknown channel');
           const value={};
           if(channel!=='vk'){if(!process.env.TELEGRAM_TOKEN)throw Error('Missing POPUTI_TELEGRAM_BOT_TOKEN production secret');value.telegramToken=process.env.TELEGRAM_TOKEN;}
           if(channel!=='telegram'){if(!process.env.VK_TOKEN||!process.env.VK_GROUP)throw Error('Missing POPUTI_VK_BOT_TOKEN or POPUTI_VK_GROUP_ID production secrets');value.vkToken=process.env.VK_TOKEN;value.vkGroupId=process.env.VK_GROUP;}
+          try{const values=await prepareBotCredentials(value);console.log('BOT_SETUP_RUNNER_CHECK_OK'+(values.TELEGRAM_BOT_USERNAME?': '+values.TELEGRAM_BOT_USERNAME:': '+channel));}
+          catch(error){console.error('BOT_SETUP_RUNNER_CHECK_FAILED: '+safeBotSetupFailure(error));process.exit(1);}
           writeFileSync(process.argv[2],JSON.stringify(value),{mode:0o600,flag:'wx'});
           JS
           stage="/var/lib/po-puti-bots-setup/run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -60,4 +70,5 @@ jobs:
           ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "test -f /opt/po-puti/server/bots.mjs && install -d -m 0700 '$stage/server' '$stage/deploy'"
           scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs "$host:$stage/deploy/configure-bots.mjs"
           scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs "$host:$stage/server/bots-transport.mjs"
-          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/configure-bots.mjs'" < "$ssh_dir/input.json"
+          case "$BOT_OPERATION" in configure) check_flag='' ;; diagnose) check_flag=' --check' ;; *) exit 2 ;; esac
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/configure-bots.mjs'$check_flag" < "$ssh_dir/input.json"
