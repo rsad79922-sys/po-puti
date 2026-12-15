@@ -19,7 +19,7 @@ try{
  const t=Date.now(),date=new Date(t+86400000).toISOString().slice(0,10);
  insertRide.run('own',subject,date,t,t+86400000);insertRide.run('peer',peer,date,t,t+86400000);insertRide.run('past',subject,'2025-01-01',t,t-86400000);insertRide.run('unrelated',peer,date,t,t+86400000);
  insertRide.run('legacy-today',subject,new Date(t).toISOString().slice(0,10),t,null);insertRide.run('legacy-future',subject,date,t,null);
- for(const [id,ride,user] of [['a','own',peer],['b','peer',subject],['c','past',peer],['d','unrelated',other]])db.prepare("INSERT INTO requests VALUES(?,?,?,'accepted',?,NULL)").run(id,ride,user,t);
+ for(const [id,ride,user] of [['a','own',peer],['b','peer',subject],['c','past',peer],['d','unrelated',other]])db.prepare("INSERT INTO requests(id,ride_id,user_id,status,created,expired_at) VALUES(?,?,?,'accepted',?,NULL)").run(id,ride,user,t);
  db.prepare("INSERT INTO messages VALUES('personal','peer',?,?,'Личные сведения',?)").run(subject,peer,t);
  db.prepare("INSERT INTO messages VALUES('unrelated','unrelated',?,?,'Чужая переписка',?)").run(peer,other,t);
  db.prepare("INSERT INTO notifications(id,recipient_id,title,message,ride_id,created,kind,target_path) VALUES('chat-note',?,'Сообщение','Личные сведения','peer',?,'chat_message',?)").run(peer,t,'/chat/peer/'+subject);
