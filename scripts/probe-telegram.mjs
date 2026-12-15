@@ -56,9 +56,18 @@ if(process.argv[2]){
  const nft=spawnSync('nft',['-j','list','ruleset'],{encoding:'utf8',timeout:5000});
  try{
   const rules=JSON.parse(nft.stdout||'{}').nftables||[];
-  const outputs=rules.flatMap(r=>r.chain?.hook==='output'?[r.chain]:[]);
-  const filter=outputs.some(c=>c.policy==='drop'||rules.some(r=>r.rule?.family===c.family&&r.rule?.table===c.table&&r.rule?.chain===c.name));
-  console.log('TELEGRAM_NFT_OUTPUT_CHECK',JSON.stringify({checkAvailable:nft.status===0,outputRestrictionPossible:filter}));
+  const outputs=rules.flatMap(r=>r.chain?.hook==='output'&&['ip','inet'].includes(r.chain.family)?[r.chain]:[]);
+  const pending=[...outputs],seen=new Set();let filter=false,dynamic=false;
+  while(pending.length&&seen.size<256){
+   const chain=pending.shift(),key=[chain.family,chain.table,chain.name].join('/');if(seen.has(key))continue;seen.add(key);
+   if(chain.policy==='drop')filter=true;
+   for(const rule of rules.flatMap(r=>r.rule?.family===chain.family&&r.rule?.table===chain.table&&r.rule?.chain===chain.name?[r.rule]:[]))for(const expr of rule.expr||[]){
+    if('drop' in expr||'reject' in expr||'queue' in expr)filter=true;
+    if('vmap' in expr)dynamic=true;
+    const target=expr.jump?.target||expr.goto?.target;if(target){const next=rules.find(r=>r.chain?.family===chain.family&&r.chain?.table===chain.table&&r.chain?.name===target)?.chain;if(next)pending.push(next);else dynamic=true;}
+   }
+  }
+  console.log('TELEGRAM_NFT_OUTPUT_CHECK',JSON.stringify({checkAvailable:nft.status===0,outputRestrictionPossible:filter,dynamicVerdictRequiresInspection:dynamic||pending.length>0}));
  }catch{console.log('TELEGRAM_NFT_OUTPUT_CHECK',JSON.stringify({checkAvailable:false}))}
 }
 {
