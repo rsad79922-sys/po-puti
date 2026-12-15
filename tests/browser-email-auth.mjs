@@ -46,6 +46,7 @@ try{
  await login(user,next);
  await logout();
  const db=new DatabaseSync(join(app.dir,'po-puti.sqlite'));
+ db.exec('PRAGMA busy_timeout=5000'); // The logout HTTP request may still hold its short write transaction.
  try{
   db.exec("DELETE FROM verified_emails; UPDATE users SET username='prior_browser_login' WHERE name='Проверка почты'");
  }finally{db.close()}
