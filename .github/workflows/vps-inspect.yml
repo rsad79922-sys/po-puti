@@ -65,6 +65,7 @@ jobs:
           console.log('COMMUNITY_PROTECTED_SECRETS',JSON.stringify({telegramTokenPresent:!!process.env.TELEGRAM_TOKEN,vkWallTokenPresent:!!process.env.VK_WALL_TOKEN}));
           if(process.env.TELEGRAM_TOKEN)try{await prepareBotCredentials({telegramToken:process.env.TELEGRAM_TOKEN});console.log('COMMUNITY_TELEGRAM_TOKEN_OK');}catch(error){console.log('COMMUNITY_TELEGRAM_TOKEN_FAILED: '+safeBotSetupFailure(error));}
           JS
+          node scripts/probe-community-targets.mjs
       - name: Check existing GitHub Timetables secret on the runner only
         if: inputs.scope != 'telegram' && inputs.scope != 'vk' && inputs.scope != 'publications'
         env:
