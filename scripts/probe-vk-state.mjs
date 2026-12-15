@@ -2,6 +2,8 @@
 import {readFileSync} from 'node:fs';
 import {parseEnv} from 'node:util';
 import {spawnSync} from 'node:child_process';
+import {DatabaseSync} from 'node:sqlite';
+import {join} from 'node:path';
 
 const config=parseEnv(readFileSync(process.argv[2],'utf8'));
 async function vk(method,extra={}){
@@ -20,5 +22,12 @@ try{
  if(server){const settings=await vk('groups.getCallbackSettings',{server_id:String(server.id)});console.log('VK_CALLBACK_EVENTS',JSON.stringify({messageNewEnabled:!!settings?.events?.message_new}));}
  const check=spawnSync(process.execPath,['/opt/po-puti/deploy/bots-healthcheck.mjs'],{encoding:'utf8',timeout:10000,env:{...process.env,DATA_DIR:config.DATA_DIR||'/var/lib/po-puti'}});
  console.log('VK_WORKER_HEALTH',JSON.stringify({ok:check.status===0&&/^BOTS_HEALTH_OK:/.test(check.stdout||'')}));
+ const db=new DatabaseSync(join(config.DATA_DIR||'/var/lib/po-puti','po-puti.sqlite'),{readOnly:true});
+ try{
+  const inbox=db.prepare("SELECT status,count(*) n FROM bot_inbox WHERE platform='vk' AND created>? GROUP BY status").all(Date.now()-86400000);
+  const outbox=db.prepare("SELECT o.status,o.last_error,count(*) n FROM bot_outbox o JOIN bot_identities i ON i.id=o.identity_id WHERE i.platform='vk' AND o.created>? GROUP BY o.status,o.last_error").all(Date.now()-86400000);
+  const state=db.prepare("SELECT enabled,paused_until FROM bot_settings WHERE platform='vk'").get();
+  console.log('VK_QUEUE_DIAGNOSIS',JSON.stringify({enabled:state?.enabled===1,paused:state?.paused_until>Date.now(),inboxStatuses:inbox.map(r=>r.status),outboxStatuses:[...new Set(outbox.map(r=>r.status))],deliveryCodes:[...new Set(outbox.map(r=>/^[a-z][a-z0-9_]{0,79}$/.test(r.last_error||'')?r.last_error:'').filter(Boolean))]}));
+ }finally{db.close()}
  if(status!=='ok'||check.status!==0)process.exitCode=1;
 }catch{console.log('VK_LIVE_CHECK_FAILED: provider or local health unavailable; no private data exported');process.exitCode=1;}
