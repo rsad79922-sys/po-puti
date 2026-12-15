@@ -59,7 +59,7 @@ export function passengerWanted(db,l,{clock=Date.now}={}){
    if(get('SELECT blocked_at FROM users WHERE id=?',w.user_id)?.blocked_at||w.user_id===actor.id||w.status!=='active')throw fail('Предложение недоступно',409);
    const r=get('SELECT * FROM rides WHERE id=?',String(data.rideId||''));
    if(!r||r.driver_id!==actor.id)throw fail('Предложите собственную поездку',403);
-   const occupied=get("SELECT COUNT(*) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n;
+   const occupied=get("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n;
    if(r.cancelled||r.moderation_blocked||r.departure_at<=clock()||r.date!==w.date||r.origin.toLocaleLowerCase('ru')!==w.origin.toLocaleLowerCase('ru')||r.destination.toLocaleLowerCase('ru')!==w.destination.toLocaleLowerCase('ru')||r.seats-occupied<w.passengers)throw fail('Поездка не соответствует заявке',409);
    if(!get('SELECT 1 FROM passenger_wanted_offers WHERE wanted_id=? AND ride_id=?',w.id,r.id)&&get('SELECT COUNT(*) n FROM passenger_wanted_offers WHERE driver_id=? AND created_at>?',actor.id,clock()-86400000).n>=30)throw fail('Лимит предложений на сегодня',429);
    if(!get('SELECT 1 FROM passenger_wanted_offers WHERE wanted_id=? AND ride_id=?',w.id,r.id)&&get('SELECT COUNT(*) n FROM passenger_wanted_offers WHERE wanted_id=?',w.id).n>=50)throw fail('Лимит предложений для этой заявки',429);

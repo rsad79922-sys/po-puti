@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {mkdtemp,cp,rm,stat} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {isolatedServer} from './helpers/server.mjs';
+import {migrateBots} from '../server/bots-schema.mjs';
+const app=await isolatedServer(),dir=await mkdtemp(join(tmpdir(),'poputi-old-bots-'));let old;
+try{
+ const current=new DatabaseSync(join(app.dir,'po-puti.sqlite'),{readOnly:true});
+ const snapshot=current.prepare('SELECT backup_path FROM bots_schema').get().backup_path;current.close();
+ const path=join(dir,'old.sqlite');await cp(snapshot,path);old=new DatabaseSync(path);old.exec('PRAGMA foreign_keys=ON');
+ const created=Date.now();
+ for(const id of ['driver','passenger'])old.prepare('INSERT INTO users(id,username,salt,hash,name,created) VALUES(?,?,?,?,?,?)').run(id,id,'salt','hash','Существующий '+id,created);
+ old.prepare("INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,created) VALUES('existing','driver','Нефтекамск','Ижевск','2099-12-20','08:00',3,500,'Lada',?)").run(created);
+ old.prepare("INSERT INTO requests(id,ride_id,user_id,status,created) VALUES('previous','existing','passenger','accepted',?)").run(created);
+ await migrateBots(old,dir);
+ assert.equal(old.prepare('SELECT count(*) n FROM users').get().n,2);
+ assert.equal(old.prepare("SELECT name FROM users WHERE id='driver'").get().name,'Существующий driver');
+ assert.equal(old.prepare("SELECT seats,status FROM requests WHERE id='previous'").get().seats,1);
+ assert.equal(old.prepare("SELECT origin FROM rides WHERE id='existing'").get().origin,'Нефтекамск');
+ assert.equal(old.prepare('SELECT count(*) n FROM bot_ride_events').get().n,0,'migration never broadcasts existing trips');
+ assert.equal(old.prepare('SELECT sum(enabled) n FROM bot_settings').get().n,0,'new channels start disabled');
+ const saved=old.prepare('SELECT backup_path FROM bots_schema').get().backup_path,copy=new DatabaseSync(saved,{readOnly:true});
+ assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check,'ok');assert.equal(copy.prepare('SELECT count(*) n FROM users').get().n,2);copy.close();
+ assert.equal((await stat(saved)).mode&0o777,0o600);
+ await migrateBots(old,dir);assert.equal(old.prepare('SELECT count(*) n FROM bots_schema').get().n,1);
+ assert.equal(old.prepare('PRAGMA integrity_check').get().integrity_check,'ok');
+ console.log('PASS: existing accounts/trips/bookings preserved, default one-seat migration, checked private backup, no historical broadcasts and idempotent restart');
+}finally{old?.close();await app.stop();await rm(dir,{recursive:true,force:true});}

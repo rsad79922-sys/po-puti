@@ -25,6 +25,8 @@ import {routing} from './routing.mjs';
 import {migrateWanted,passengerWanted} from './passenger-wanted.mjs';
 import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
+import {migrateBots} from './bots-schema.mjs';
+import {createBots} from './bots.mjs';
 import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
 process.umask(0o077);
@@ -64,6 +66,7 @@ await migrateFeatures(database,DATA);
 await migrateWanted(database,DATA);
 migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
+await migrateBots(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
@@ -138,14 +141,15 @@ function checkRate(ip){
 }
 function notify(recipient,title,message,rideId='',kind='legacy',targetPath=''){const id=uid();run('INSERT INTO notifications(id,recipient_id,title,message,ride_id,read,created,target_path,kind) VALUES(?,?,?,?,?,?,?,?,?)',id,recipient,title,message,rideId,0,now(),targetPath||(rideId?'/ride/'+rideId:'/notifications'),kind);life.enqueueExisting(id)}
 function transaction(fn){database.exec('BEGIN IMMEDIATE');try{const val=fn();database.exec('COMMIT');return val}catch(err){database.exec('ROLLBACK');throw err}}
-function getActor(req){const token=requestToken(req);if(!token)return null;const actor=q('SELECT u.* FROM users u INNER JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>? AND u.blocked_at IS NULL',sha(token),now());return actor&&!privacy.isUnavailable(actor.id)?actor:null;}
+const BOT_ACTOR=Symbol('internal bot actor'),BOT_PLATFORM=Symbol('internal bot platform');
+function getActor(req){if(req[BOT_ACTOR]){const user=q('SELECT * FROM users WHERE id=? AND blocked_at IS NULL',req[BOT_ACTOR]);return user&&!privacy.isUnavailable(user.id)?user:null;}const token=requestToken(req);if(!token)return null;const actor=q('SELECT u.* FROM users u INNER JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>? AND u.blocked_at IS NULL',sha(token),now());return actor&&!privacy.isUnavailable(actor.id)?actor:null;}
 function requireActor(req){const actor=getActor(req);if(!actor)throw jsonError('Необходим вход в аккаунт',401);return actor;}
 function requireAdmin(actor){if(actor.role!=='admin')throw jsonError('Нет прав администратора',403)}
-function loggedIn(actor,req,res){const token=crypto.randomBytes(32).toString('base64url');run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)',sha(token),actor.id,now()+SESSION_MS);const cookie=req.headers['x-po-puti-session']==='cookie';if(cookie)res.setHeader('set-cookie',sessionCookie(token));return {...(cookie?{}:{token}),user:{id:actor.id,username:actor.username,role:actor.role}}}
+function loggedIn(actor,req,res){const token=crypto.randomBytes(32).toString('base64url');run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)',sha(token),actor.id,now()+SESSION_MS);const cookie=req.headers['x-po-puti-session']==='cookie';if(cookie)res.setHeader('set-cookie',sessionCookie(token));const referral=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('poputi_ref='))?.slice(11);if(referral)bots.attribute(actor.id,null,referral);return {...(cookie?{}:{token}),user:{id:actor.id,username:actor.username,role:actor.role}}}
 function rideById(id){const ride=q('SELECT * FROM rides WHERE id=?',id);if(!ride)throw jsonError('Поездка не найдена',404);return ride}
 function confirmed(rideId,id1,id2){const ride=q('SELECT driver_id FROM rides WHERE id=?',rideId);return Boolean(ride&&((ride.driver_id===id1 && q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id2))||(ride.driver_id===id2&&q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id1))));}
 const publicPhoto=value=>typeof value==='string'&&/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(value)?value:'';
-function publicRide(r){return {...life.describe(r),statusLabel:life.statusLabel(r),departureTimeZone:r.departure_timezone,destinationTimeZone:r.destination_timezone,routeDistanceM:r.route_distance_m,routeCalculatedAt:r.route_calculated_at,routePoints:JSON.parse(r.route_points_json||'[]'),id:r.id,driverId:r.driver_id,from:r.origin,to:r.destination,date:r.date,time:r.time,seats:r.seats,price:r.price,car:r.car,pickup:r.pickup,dropoff:r.dropoff,luggage:r.luggage,comment:r.comment,photo:publicPhoto(r.photo),seriesId:r.series_id||null,occupiedSeats:r.occupied_seats??q("SELECT COUNT(*) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n,cancelled:!!r.cancelled};}
+function publicRide(r){return {...life.describe(r),statusLabel:life.statusLabel(r),departureTimeZone:r.departure_timezone,destinationTimeZone:r.destination_timezone,routeDistanceM:r.route_distance_m,routeCalculatedAt:r.route_calculated_at,routePoints:JSON.parse(r.route_points_json||'[]'),id:r.id,driverId:r.driver_id,from:r.origin,to:r.destination,date:r.date,time:r.time,seats:r.seats,price:r.price,car:r.car,pickup:r.pickup,dropoff:r.dropoff,luggage:r.luggage,comment:r.comment,photo:publicPhoto(r.photo),seriesId:r.series_id||null,occupiedSeats:r.occupied_seats??q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n,cancelled:!!r.cancelled};}
 function checkedPhoto(value, maxBytes){
  if(value===undefined||value===null||value==='')return '';
  if(typeof value!=='string'||value.length>Math.ceil(maxBytes*4/3)+80)throw jsonError('Слишком большое фото',413);
@@ -193,7 +197,7 @@ function parseBody(req){
   req.on('data',chunk=>{
    if(oversized)return;
    size+=chunk.length;
-   if(size>1_100_000){
+   if(size>(req.url.startsWith('/api/bots/webhook/')?64000:1_100_000)){
     oversized=true;parts=[];reject(jsonError('Слишком большой запрос',413));
     return; // Do not destroy the socket before the 413 response is sent.
    }
@@ -218,7 +222,7 @@ function state(actor){
  // Discovery only needs upcoming rides, while each participant keeps access
  // to their own historical rides (driver or passenger). This bounds growth of
  // unrelated historical car photos in each recurring /state response.
- const rides=rows("SELECT rides.*, (SELECT COUNT(*) FROM requests WHERE ride_id=rides.id AND status='accepted') occupied_seats FROM rides WHERE ((departure_at>=? OR (departure_at IS NULL AND date>=?)) AND moderation_blocked=0 AND driver_id IN (SELECT id FROM users WHERE blocked_at IS NULL)) OR driver_id=? OR id IN (SELECT ride_id FROM requests WHERE user_id=?) ORDER BY date,time",now(),isoDay(),actor.id,actor.id).map(r=>({...publicRide(r),statusLabel:life.statusLabel(r,actor.id)}));
+ const rides=rows("SELECT rides.*, (SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=rides.id AND status='accepted') occupied_seats FROM rides WHERE ((departure_at>=? OR (departure_at IS NULL AND date>=?)) AND moderation_blocked=0 AND driver_id IN (SELECT id FROM users WHERE blocked_at IS NULL)) OR driver_id=? OR id IN (SELECT ride_id FROM requests WHERE user_id=?) ORDER BY date,time",now(),isoDay(),actor.id,actor.id).map(r=>({...publicRide(r),statusLabel:life.statusLabel(r,actor.id)}));
  const visibleIds=new Set([actor.id,...rides.map(r=>r.driverId)]);
  const peers=new Set([actor.id]);
  for(const r of reqs){
@@ -252,12 +256,26 @@ function state(actor){
  visibleReviews.sort((a,b)=>b.created-a.created);
  const reviews=[...new Map(visibleReviews.map(r=>[r.id,r])).values()].map(r=>({id:r.id,rideId:r.ride_id,driverId:r.driver_id,authorId:r.author_id,author:r.author,score:r.score,text:r.text,moderationStatus:r.moderation_status,date:new Date(r.created).toISOString().slice(0,10)}));
  const messages=rows('SELECT * FROM messages WHERE from_id=? OR to_id=? ORDER BY created DESC LIMIT 1000',actor.id,actor.id).map(m=>({id:m.id,rideId:m.ride_id,fromId:m.from_id,toId:m.to_id,text:m.text,created:m.created}));
- return {decisions:rows("SELECT d.id,d.ride_id rideId,d.report_id reportId,d.decision,d.comment,d.created_at createdAt FROM moderation_decisions d JOIN rides r ON r.id=d.ride_id WHERE r.driver_id=? OR EXISTS(SELECT 1 FROM requests WHERE ride_id=r.id AND user_id=? AND status='accepted') OR EXISTS(SELECT 1 FROM reports WHERE id=d.report_id AND author_id=?) ORDER BY d.created_at DESC LIMIT 100",actor.id,actor.id,actor.id),serverNow:now(),currentUserId:actor.id,users,rides,requests:reqs.filter(r=>r.user_id===actor.id||life.describe(rideById(r.ride_id)).phase==='scheduled').map(r=>({id:r.id,rideId:r.ride_id,userId:r.user_id,status:r.expired_at?'expired':r.status,created:r.created})),notifications,unreadCount:q('SELECT COUNT(*) n FROM notifications WHERE recipient_id=? AND read=0',actor.id).n,reviews:[...reviews.map(r=>({...r,source:'legacy',isAuto:false,isPublished:r.moderationStatus!=='blocked'})),...life.reviewsFor(actor.id,visibleIds)],messages,reports:rows('SELECT id,ride_id rideId,reason,details,status,decision,created FROM reports WHERE author_id=? ORDER BY created DESC LIMIT 100',actor.id),participations:rides.filter(r=>r.driverId===actor.id||reqs.some(q=>q.ride_id===r.id&&q.user_id===actor.id&&q.status==='accepted')).map(r=>life.participation(rideById(r.id),actor.id))};
+ return {decisions:rows("SELECT d.id,d.ride_id rideId,d.report_id reportId,d.decision,d.comment,d.created_at createdAt FROM moderation_decisions d JOIN rides r ON r.id=d.ride_id WHERE r.driver_id=? OR EXISTS(SELECT 1 FROM requests WHERE ride_id=r.id AND user_id=? AND status='accepted') OR EXISTS(SELECT 1 FROM reports WHERE id=d.report_id AND author_id=?) ORDER BY d.created_at DESC LIMIT 100",actor.id,actor.id,actor.id),serverNow:now(),currentUserId:actor.id,users,rides,requests:reqs.filter(r=>r.user_id===actor.id||life.describe(rideById(r.ride_id)).phase==='scheduled').map(r=>({id:r.id,rideId:r.ride_id,userId:r.user_id,status:r.expired_at?'expired':r.status,seats:r.seats,created:r.created})),notifications,unreadCount:q('SELECT COUNT(*) n FROM notifications WHERE recipient_id=? AND read=0',actor.id).n,reviews:[...reviews.map(r=>({...r,source:'legacy',isAuto:false,isPublished:r.moderationStatus!=='blocked'})),...life.reviewsFor(actor.id,visibleIds)],messages,reports:rows('SELECT id,ride_id rideId,reason,details,status,decision,created FROM reports WHERE author_id=? ORDER BY created DESC LIMIT 100',actor.id),participations:rides.filter(r=>r.driverId===actor.id||reqs.some(q=>q.ride_id===r.id&&q.user_id===actor.id&&q.status==='accepted')).map(r=>life.participation(rideById(r.id),actor.id))};
 }
+function searchPrivate(params,size=50){
+ const from=clean(params.get('from'),100),to=clean(params.get('to'),100),date=clean(params.get('date'),10),offset=Number(params.get('offset')||0),seats=Number(params.get('seats')||1);
+ if(!Number.isInteger(offset)||offset<0||offset>10000||!Number.isInteger(seats)||seats<1||seats>7)throw jsonError('Неверная страница или количество пассажиров');
+ const a=buses.resolve(from),b=buses.resolve(to),sourceFrom=a?.title||from,sourceTo=b?.title||to;
+  let cursor={date:'',time:'',id:'',asOf:now()};if(params.has('cursor')){try{const raw=params.get('cursor');if(raw.length>500)throw Error();cursor=JSON.parse(Buffer.from(raw,'base64url').toString());if(!/^\d{4}-\d{2}-\d{2}$/.test(cursor.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(cursor.time)||typeof cursor.id!=='string'||cursor.id.length>100||!Number.isSafeInteger(cursor.asOf)||cursor.asOf>now()||cursor.asOf<0)throw Error()}catch{throw jsonError('Неверный курсор поиска')}}
+  const privateRides=rows("SELECT r.*, (SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted') occupied_seats FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.created<=? AND (r.date,r.time,r.id)>(?,?,?) AND r.cancelled=0 AND r.moderation_blocked=0 AND u.blocked_at IS NULL AND (r.departure_at>? OR (r.departure_at IS NULL AND r.date>=?)) AND (?='' OR casefold(r.origin)=casefold(?)) AND (?='' OR casefold(r.destination)=casefold(?)) AND (?='' OR r.date=?) AND r.seats-(SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted')>=? ORDER BY r.date,r.time,r.id LIMIT ? OFFSET ?",cursor.asOf,cursor.date,cursor.time,cursor.id,now(),isoDay(),sourceFrom,sourceFrom,sourceTo,sourceTo,date,date,seats,size+1,offset).map(r=>({type:'private_ride',...publicRide(r)}));
+ const last=privateRides[size-1];return {items:privateRides.slice(0,size),nextCursor:privateRides.length>size?Buffer.from(JSON.stringify({date:last.date,time:last.time,id:last.id,asOf:cursor.asOf})).toString('base64url'):null};
+}
+const bots=createBots(life,{privacy,search:searchPrivate,places:query=>roadRouter.places(query,{cityOnly:true}),call:async(user,path,method,data,source)=>{
+ if(!/^\/api\/(?:rides(?:\/[\w-]+\/cancel)?|requests(?:\/[\w-]+\/(?:accept|reject|cancel))?|routes\/estimate|messages)$/.test(path))throw jsonError('Недопустимая операция бота',403);
+ const req={method,url:path,headers:{},socket:{remoteAddress:'bot'},[BOT_ACTOR]:user.id,[BOT_PLATFORM]:source.platform};return handleApi(req,{setHeader(){}},path,data);
+}});
+bots.start();
 function cancelRide(ride,actor,asAdmin=false,reason=''){life.mutable(ride);if(asAdmin&&(!reason||typeof reason!=='string'))throw jsonError('Укажите причину отмены');if(ride.driver_id!==actor.id&&!asAdmin)throw jsonError('Недостаточно прав',403);if(ride.cancelled)throw jsonError('Поездка уже отменена',409);transaction(()=>{if(asAdmin)life.audit(actor,'ride',ride.id,'cancel',{cancelled:false},{cancelled:true},reason);run('UPDATE rides SET cancelled=1 WHERE id=?',ride.id);if(ride.series_id)run('INSERT OR IGNORE INTO ride_series_exceptions VALUES(?,?,?)',ride.series_id,ride.date,'Водитель отменил эту дату');for(const r of rows("SELECT * FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",ride.id)){run("UPDATE requests SET status='cancelled' WHERE id=?",r.id);notify(r.user_id,'Поездка отменена',`${ride.origin} → ${ride.destination}: поездка отменена`,ride.id,'ride_cancelled')}});return {ok:true};}
 async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
+ const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
  if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled};
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
@@ -284,6 +302,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  life.tick();
  const params=new URL(req.url,'http://localhost').searchParams;
  if(path.startsWith('/api/admin/')){requireAdmin(actor);const verified=q('SELECT verified_at FROM session_mfa WHERE token_hash=?',sha(requestToken(req)))?.verified_at;if((mfa.required()||mfa.get(actor.id)?.enabled)&&path!=='/api/admin/mfa/enroll'&&path!=='/api/admin/mfa/verify'&&(!verified||now()-verified>8*3600000))throw jsonError('Требуется подтверждение MFA',403);}
+ if(path.startsWith('/api/bots/')||path.startsWith('/api/admin/bots/')){if(method==='POST')checkRate('bots-api:'+actor.id);return bots.api(actor,path.startsWith('/api/admin/bots/')?req.url:path,method,data);}
  if(path==='/api/admin/v5/external'&&method==='GET')return {timetables:buses.status(),providers:rows('SELECT * FROM external_provider_state'),dueJobs:q('SELECT COUNT(*) n FROM lifecycle_due WHERE next_run_at<=?',now()).n};
  if(path==='/api/admin/v5/deletion-requests'&&method==='GET')return {items:rows('SELECT d.user_id userId,d.requested_at requestedAt,d.status,u.username FROM deletion_requests d JOIN users u ON u.id=d.user_id ORDER BY d.requested_at LIMIT 100')};
  if(path==='/api/admin/v4/routing'&&method==='GET')return {...roadRouter.capabilities(),diagnostics:roadRouter.diagnostics(),missingEta:q('SELECT COUNT(*) n FROM rides WHERE estimated_arrival_at IS NULL').n};
@@ -311,10 +330,8 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/search'&&method==='GET'){
   checkRate('search:'+actor.id);const kind=params.get('type')||'all';if(!['all','private','bus'].includes(kind))throw jsonError('Неизвестный тип поиска');
   const from=clean(params.get('from'),100),to=clean(params.get('to'),100),date=clean(params.get('date'),10),offset=Number(params.get('offset')||0);if(!Number.isInteger(offset)||offset<0||offset>10000)throw jsonError('Неверная страница');
-  const a=buses.resolve(from),b=buses.resolve(to);const sourceFrom=a?.title||from,sourceTo=b?.title||to;
-  let cursor={date:'',time:'',id:'',asOf:now()};if(params.has('cursor')){try{const raw=params.get('cursor');if(raw.length>500)throw Error();cursor=JSON.parse(Buffer.from(raw,'base64url').toString());if(!/^\d{4}-\d{2}-\d{2}$/.test(cursor.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(cursor.time)||typeof cursor.id!=='string'||cursor.id.length>100||!Number.isSafeInteger(cursor.asOf)||cursor.asOf>now()||cursor.asOf<0)throw Error()}catch{throw jsonError('Неверный курсор поиска')}}
-  const privateRides=kind==='bus'?[]:rows("SELECT r.*, (SELECT COUNT(*) FROM requests WHERE ride_id=r.id AND status='accepted') occupied_seats FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.created<=? AND (r.date,r.time,r.id)>(?,?,?) AND r.cancelled=0 AND r.moderation_blocked=0 AND u.blocked_at IS NULL AND (r.departure_at>? OR (r.departure_at IS NULL AND r.date>=?)) AND (?='' OR casefold(r.origin)=casefold(?)) AND (?='' OR casefold(r.destination)=casefold(?)) AND (?='' OR r.date=?) AND r.seats>(SELECT COUNT(*) FROM requests WHERE ride_id=r.id AND status='accepted') ORDER BY r.date,r.time,r.id LIMIT 51 OFFSET ?",cursor.asOf,cursor.date,cursor.time,cursor.id,now(),isoDay(),sourceFrom,sourceFrom,sourceTo,sourceTo,date,date,offset).map(r=>({type:'private_ride',...publicRide(r)}));
-  const bus=kind==='private'?{items:[],status:'not_requested'}:await buses.search({from,to,date,offset});return {private:{items:privateRides.slice(0,50),nextOffset:privateRides.length>50?offset+50:null,nextCursor:privateRides.length>50?Buffer.from(JSON.stringify({date:privateRides[49].date,time:privateRides[49].time,id:privateRides[49].id,asOf:cursor.asOf})).toString('base64url'):null,status:privateRides.length?'ok':'empty'},bus};
+  const found=kind==='bus'?{items:[],nextCursor:null}:searchPrivate(params);const privateRides=found.items;
+  const bus=kind==='private'?{items:[],status:'not_requested'}:await buses.search({from,to,date,offset});return {private:{...found,nextOffset:found.nextCursor?offset+50:null,status:privateRides.length?'ok':'empty'},bus};
  }
  if(path==='/api/admin/bus-catalog'&&method==='POST'){requireAdmin(actor);if(process.env.RASP_LICENSE_CONFIRMED!=='true')throw jsonError('Сначала подтвердите условия использования справочника',409);return buses.importCatalog(data)}
  if(path==='/api/admin/bus-purchase'&&method==='POST'){requireAdmin(actor);const source=buses.resolve(data.fromCode),destination=buses.resolve(data.toCode);const url=String(data.url||''),cashier=clean(data.cashier,500),sourceUrl=String(data.sourceUrl||'');if(!source||!destination||!data.threadUid||!/^\d{4}-\d{2}-\d{2}$/.test(data.date)||(!url&&!cashier)||!/^https:\/\//.test(sourceUrl)||!Number.isFinite(Number(data.validUntil))||Number(data.validUntil)<=now()||Number(data.validUntil)>now()+31*86400000)throw jsonError('Укажите проверенный рейс, источник и срок актуальности');if(url&&!safeTicketUrl(url))throw jsonError('Недопустимая ссылка');return transaction(()=>{life.audit(actor,'bus_purchase',String(data.threadUid),'verify',null,{date:data.date},data.reason);run('INSERT INTO bus_purchase_info VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(thread_uid,service_date,from_code,to_code) DO UPDATE SET url=excluded.url,cashier=excluded.cashier,source_url=excluded.source_url,verified_by=excluded.verified_by,verified_at=excluded.verified_at,valid_until=excluded.valid_until',uid(),clean(data.threadUid),data.date,source.code,destination.code,url,cashier,sourceUrl,actor.id,now(),Number(data.validUntil));buses.invalidatePurchases();return {ok:true}})}
@@ -358,16 +375,17 @@ async function handleApi(req,res,path,data){const method=req.method;
    if(q('SELECT blocked_at FROM users WHERE id=?',actor.id)?.blocked_at)throw jsonError('Аккаунт заблокирован',403);
    // File writes yield the event loop: another request may have committed this key.
    if(key){const prev=q('SELECT ride_id FROM ride_operations WHERE user_id=? AND client_key=?',actor.id,key);if(prev)return {id:prev.ride_id,repeated:true};}
-   if(timing)life.addTiming(data);if(routePlan)roadRouter.prepare(actor,data);const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,0,now());life.attachTiming(id,timing);roadRouter.attach(id,actor,routePlan);if(key)run('INSERT INTO ride_operations VALUES(?,?,?)',actor.id,key,id);return {id};});
+   if(timing)life.addTiming(data);if(routePlan)roadRouter.prepare(actor,data);const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,0,now());life.attachTiming(id,timing);roadRouter.attach(id,actor,routePlan);if(key)run('INSERT INTO ride_operations VALUES(?,?,?)',actor.id,key,id);if(req[BOT_PLATFORM])run('INSERT INTO bot_operations VALUES(?,?,?,?)','ride',id,req[BOT_PLATFORM],now());return {id};});
  }
  if(path==='/api/requests'&&method==='POST'){
-   const ride=rideById(clean(data.rideId,100));life.mutable(ride);if(ride.cancelled||ride.driver_id===actor.id)throw jsonError('Нельзя отправить заявку на эту поездку',409);
+   const seats=Number(data.seats??1);if(!Number.isInteger(seats)||seats<1||seats>7)throw jsonError('Количество пассажиров: от 1 до 7');
+   const ride=rideById(clean(data.rideId,100));life.mutable(ride);if(ride.moderation_blocked||q('SELECT blocked_at FROM users WHERE id=?',ride.driver_id)?.blocked_at)throw jsonError('Поездка недоступна',409);if(ride.cancelled||ride.driver_id===actor.id)throw jsonError('Нельзя отправить заявку на эту поездку',409);
    return transaction(()=>{if(q('SELECT id FROM requests WHERE ride_id=? AND user_id=?',ride.id,actor.id))throw jsonError('Вы уже отправили заявку на поездку',409);
-     const occupied=q("SELECT COUNT(*) n FROM requests WHERE ride_id=? AND status='accepted'",ride.id).n;if(occupied>=ride.seats)throw jsonError('Свободных мест больше нет',409);
-     const id=uid();run('INSERT INTO requests(id,ride_id,user_id,status,created) VALUES(?,?,?,?,?)',id,ride.id,actor.id,'pending',now());notify(ride.driver_id,'Новая заявка',`${actor.name} хочет поехать: ${ride.origin} → ${ride.destination}`,ride.id,'booking_created');return {id};});
+     const occupied=q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",ride.id).n;if(occupied+seats>ride.seats)throw jsonError('Свободных мест больше нет',409);
+     const id=uid();run('INSERT INTO requests(id,ride_id,user_id,status,created,seats) VALUES(?,?,?,?,?,?)',id,ride.id,actor.id,'pending',now(),seats);if(req[BOT_PLATFORM])run('INSERT INTO bot_operations VALUES(?,?,?,?)','booking',id,req[BOT_PLATFORM],now());notify(ride.driver_id,'Новая заявка',`${actor.name} (${seats} мест) хочет поехать: ${ride.origin} → ${ride.destination}`,ride.id,'booking_created');return {id};});
  }
  const routeEdit=path.match(/^\/api\/rides\/([^/]+)\/route$/);
- if(routeEdit&&method==='POST'){const trip=rideById(routeEdit[1]);if(trip.driver_id!==actor.id)throw jsonError('Изменение маршрута доступно только водителю',403);life.mutable(trip);if(trip.series_id&&q("SELECT id FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",trip.id))throw jsonError('Для этой даты есть заявки. Перенос требует отмены и повторного бронирования.',409);const reason=clean(data.reason,1000);if(!reason)throw jsonError('Укажите причину изменения маршрута');const plan=roadRouter.prepare(actor,data);if(!plan)throw jsonError('Пересчитайте дорожный маршрут или укажите ручную длительность и часовые пояса');const from=clean(data.from,100),to=clean(data.to,100);if(!from||!to||from===to)throw jsonError('Проверьте маршрут');return transaction(()=>{life.mutable(rideById(trip.id));run('UPDATE rides SET origin=?,destination=?,date=?,time=?,pickup=?,dropoff=? WHERE id=?',from,to,data.date,data.time,clean(data.pickup,150),clean(data.dropoff,150),trip.id);roadRouter.attach(trip.id,actor,plan,reason);for(const person of life.members(trip))life.event(person,'route_changed','route-change:'+uid(),'Маршрут обновлён','Водитель обновил маршрут или время отправления.','/ride/'+trip.id,trip.id);return {id:trip.id}})}
+ if(routeEdit&&method==='POST'){const trip=rideById(routeEdit[1]);if(trip.driver_id!==actor.id)throw jsonError('Изменение маршрута доступно только водителю',403);life.mutable(trip);if(trip.series_id&&q("SELECT id FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",trip.id))throw jsonError('Для этой даты есть заявки. Перенос требует отмены и повторного бронирования.',409);const reason=clean(data.reason,1000);if(!reason)throw jsonError('Укажите причину изменения маршрута');const plan=roadRouter.prepare(actor,data);if(!plan)throw jsonError('Пересчитайте дорожный маршрут или укажите ручную длительность и часовые пояса');const from=clean(data.from,100),to=clean(data.to,100);if(!from||!to||from===to)throw jsonError('Проверьте маршрут');return transaction(()=>{const fresh=rideById(trip.id);life.mutable(fresh);if(fresh.origin===from&&fresh.destination===to&&fresh.date===data.date&&fresh.time===data.time&&fresh.pickup===clean(data.pickup,150)&&fresh.dropoff===clean(data.dropoff,150)&&fresh.departure_at===plan.departureAt&&fresh.estimated_arrival_at===plan.arrivalAt&&JSON.stringify(JSON.parse(fresh.route_points_json||'[]'))===JSON.stringify(plan.points))return {id:trip.id,repeated:true};run('UPDATE rides SET origin=?,destination=?,date=?,time=?,pickup=?,dropoff=? WHERE id=?',from,to,data.date,data.time,clean(data.pickup,150),clean(data.dropoff,150),trip.id);roadRouter.attach(trip.id,actor,plan,reason);for(const person of life.members(trip))life.event(person,'route_changed','route-change:'+uid(),'Маршрут обновлён','Водитель обновил маршрут или время отправления.','/ride/'+trip.id,trip.id);return {id:trip.id}})}
  const cancelledRequest=path.match(/^\/api\/requests\/([^/]+)\/cancel$/);
  if(cancelledRequest&&method==='POST'){
   const request=q('SELECT * FROM requests WHERE id=?',cancelledRequest[1]);if(!request)throw jsonError('Заявка не найдена',404);
@@ -380,8 +398,8 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(m&&method==='POST'){
    const reqst=q('SELECT * FROM requests WHERE id=?',m[1]);if(!reqst)throw jsonError('Заявка не найдена',404);
    const ride=rideById(reqst.ride_id);life.mutable(ride);if(ride.driver_id!==actor.id)throw jsonError('Вы не владелец поездки',403);
-   return transaction(()=>{const fresh=q('SELECT * FROM requests WHERE id=?',m[1]);if(fresh.status!=='pending'||ride.cancelled)throw jsonError('Заявка уже обработана или поездка отменена',409);
-     if(m[2]==='accept'&&q("SELECT COUNT(*) n FROM requests WHERE ride_id=? AND status='accepted'",ride.id).n>=ride.seats)throw jsonError('Свободных мест больше нет',409);
+   return transaction(()=>{const fresh=q('SELECT * FROM requests WHERE id=?',m[1]);if(fresh.status!=='pending'||fresh.expired_at||ride.cancelled||ride.moderation_blocked||q('SELECT blocked_at FROM users WHERE id=?',fresh.user_id)?.blocked_at)throw jsonError('Заявка уже обработана или поездка отменена',409);
+     if(m[2]==='accept'&&q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",ride.id).n+fresh.seats>ride.seats)throw jsonError('Свободных мест больше нет',409);
      const status=m[2]==='accept'?'accepted':'rejected';run('UPDATE requests SET status=? WHERE id=?',status,m[1]);notify(fresh.user_id,status==='accepted'?'Заявка подтверждена':'Заявка отклонена',`${ride.origin} → ${ride.destination}: ${status==='accepted'?'водитель принял вашу заявку':'водитель отклонил вашу заявку'}`,ride.id,'booking_status');return {ok:true,status};});
  }
  m=path.match(/^\/api\/rides\/([^/]+)\/cancel$/);if(m&&method==='POST')return cancelRide(rideById(m[1]),actor);
@@ -419,6 +437,7 @@ async function serveStatic(req,res,pathname){
   if(!await serveAndroidApk(req,res,join(APK_DOWNLOADS,path.slice('/downloads/'.length))))throw jsonError('APK пока не опубликован',404);
   return;
  }
+ const referral=path.match(/^\/r\/([\w-]{12})\/(telegram|vk|app)$/);if(referral){if(req.method!=='GET')throw jsonError('Метод не поддерживается',405);checkRate('referral:'+clientIp(req));const target=bots.redirect(referral[1],referral[2]);res.writeHead(302,{location:target.url,'cache-control':'no-store','referrer-policy':'no-referrer','set-cookie':'poputi_ref='+target.visit+'; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800'+(PUBLIC_ORIGIN?'; Secure':'')});res.end();return;}
  if(path==='/admin'||path==='/admin/'){const actor=requireActor(req);requireAdmin(actor)}
  if(appScreen.test(path) && String(req.headers.accept||'').includes('text/html')) path='/index.html';
  if(path.startsWith('/uploads/')){
@@ -480,7 +499,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(origin&&!originAllowed?403:204);res.end();return;}
   if(origin&&!originAllowed&&reqUrl.pathname.startsWith('/api/'))throw jsonError('Origin не разрешён',403);
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
-  if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};const output=await handleApi(req,res,reqUrl.pathname,data);send(res,output);return;}
+  if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};const output=await handleApi(req,res,reqUrl.pathname,data);if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}
   if(req.method==='GET'||req.method==='HEAD')return await serveStatic(req,res,reqUrl.pathname);
   throw jsonError('Метод не поддерживается',405);
  }catch(error){if(!res.headersSent){send(res,{error:error.status?error.message:'Внутренняя ошибка сервера'},error.status||500)}else res.end();if(!error.status)console.error(error)}
@@ -490,9 +509,9 @@ server.headersTimeout=10000;
 server.keepAliveTimeout=5000;
 server.maxRequestsPerSocket=1000;
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
- if(stopping)return;stopping=true;clearInterval(lifecycleTimer);
+ if(stopping)return;stopping=true;clearInterval(lifecycleTimer);const botsStopped=bots.stop();
  const deadline=setTimeout(()=>process.exit(1),15000);deadline.unref();
- server.close(async()=>{if(pushInFlight)await pushInFlight;busCache.close();database.close();clearTimeout(deadline);process.exit(0)});
+ server.close(async()=>{await botsStopped;if(pushInFlight)await pushInFlight;busCache.close();database.close();clearTimeout(deadline);process.exit(0)});
  server.closeIdleConnections();
 });
 // Expired credentials are maintenance data, never user records.

@@ -1,0 +1,63 @@
+name: Configure Telegram and VK bots
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: Which newly created provider to connect
+        required: true
+        type: choice
+        options: [both, telegram, vk]
+permissions:
+  contents: read
+concurrency:
+  group: po-puti-production
+  cancel-in-progress: false
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  configure:
+    needs: verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Configure private tokens and provider callbacks on existing VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          TELEGRAM_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
+          VK_TOKEN: ${{ secrets.POPUTI_VK_BOT_TOKEN }}
+          VK_GROUP: ${{ secrets.POPUTI_VK_GROUP_ID }}
+          BOT_CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/bots-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          test "$DEPLOY_USER" = root
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          node --input-type=module - "$ssh_dir/input.json" <<'JS'
+          import {writeFileSync} from 'node:fs';
+          const channel=process.env.BOT_CHANNEL;
+          if(!['both','telegram','vk'].includes(channel))throw Error('Unknown channel');
+          const value={};
+          if(channel!=='vk'){if(!process.env.TELEGRAM_TOKEN)throw Error('Missing POPUTI_TELEGRAM_BOT_TOKEN production secret');value.telegramToken=process.env.TELEGRAM_TOKEN;}
+          if(channel!=='telegram'){if(!process.env.VK_TOKEN||!process.env.VK_GROUP)throw Error('Missing POPUTI_VK_BOT_TOKEN or POPUTI_VK_GROUP_ID production secrets');value.vkToken=process.env.VK_TOKEN;value.vkGroupId=process.env.VK_GROUP;}
+          writeFileSync(process.argv[2],JSON.stringify(value),{mode:0o600,flag:'wx'});
+          JS
+          stage="/var/lib/po-puti-bots-setup/run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "test -f /opt/po-puti/server/bots.mjs && install -d -m 0700 '$stage/server' '$stage/deploy'"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs "$host:$stage/deploy/configure-bots.mjs"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs "$host:$stage/server/bots-transport.mjs"
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/configure-bots.mjs'" < "$ssh_dir/input.json"
