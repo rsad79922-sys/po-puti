@@ -114,6 +114,7 @@ try{
  await api('/admin/bots/broadcast/confirm',admin.token,{id:draft.id,confirm:true,reason});
  await wait(()=>query("SELECT count(*) n FROM bot_outbox WHERE kind='broadcast' AND ref_id=?",draft.id).n===1);
  await hook('telegram',101,'marketing:off');
+ await hook('vk',909,'marketing:on');await hook('vk',909,'/stop');assert.equal(query('SELECT granted FROM privacy_consents WHERE user_id=? AND category=?',p2.user.id,'bot_information_vk').granted,0);await hook('vk',909,'/start');assert.equal(ident('vk',909).marketing,0,'restart does not silently restore consent');
  // Campaign clicks are real HTTP redirects, web logins and bot starts attribute to shared users.
  const camp=await api('/admin/bots/campaign',admin.token,{source:'Сообщество Нефтекамска',reason});
  const click=await fetch(base+'/r/'+camp.code+'/app',{redirect:'manual'});assert.equal(click.status,302);const cookie=click.headers.get('set-cookie').split(';')[0];

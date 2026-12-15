@@ -93,7 +93,7 @@ export function botConversations(c) {
    s.step='preview';s.key=nonce();set(s);
    send(`Проверьте объявление:\n${d.from} → ${d.to}\n📅 ${d.date}, ${d.time} (${d.fromPoint.timeZone})\n💺 Мест: ${d.seats}\n💰 ${d.price} ₽ за место\n🚙 ${d.car}\nПосадка и высадка: выбранные центры городов\nДлительность: ${d.duration||d.estimatedDurationMinutes} мин.${d.distanceM?'\nДорога: '+Math.round(d.distanceM/1000)+' км':''}\n${d.routeQuoteId?'Маршрут рассчитан сервером.':'Длительность указана вами.'}`,[[button('Опубликовать','savepublish:'+s.key),button('Изменить','restart')],[done]]);
   }
-  if(text==='/stop'||text==='stop') {run('UPDATE bot_identities SET active=0,marketing=0 WHERE id=?',id);run("UPDATE bot_outbox SET status='cancelled' WHERE identity_id=? AND status IN ('pending','retry')",id);return;}
+  if(text==='/stop'||text==='stop') {if(i.user_id)run('UPDATE privacy_consents SET granted=0,updated_at=? WHERE user_id=? AND category=?',clock(),i.user_id,'bot_information_'+i.platform);run('UPDATE bot_identities SET active=0,marketing=0 WHERE id=?',id);run("UPDATE bot_outbox SET status='cancelled' WHERE identity_id=? AND status IN ('pending','retry')",id);return;}
   if(/^\/start(?:\s|$)/.test(text)||['Начать','начать','Start'].includes(text)||update.ref) {
    run('UPDATE bot_identities SET active=1 WHERE id=?',id);
    const ref=update.ref||text.split(/\s+/)[1]||'';

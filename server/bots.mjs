@@ -80,7 +80,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,tran
   return {user,pending};
  }
  function unlink(id) {
-  tx(()=>{run('DELETE FROM bot_route_subscriptions WHERE identity_id=?',id);run('DELETE FROM bot_links WHERE identity_id=?',id);run("UPDATE bot_outbox SET status='cancelled',payload='{}' WHERE identity_id=? AND status IN ('pending','retry')",id);run("UPDATE bot_identities SET user_id=NULL,marketing=0,state_json='{}' WHERE id=?",id);});
+  tx(()=>{const linked=identity(id);if(linked?.user_id)run('UPDATE privacy_consents SET granted=0,updated_at=? WHERE user_id=? AND category=?',clock(),linked.user_id,'bot_information_'+linked.platform);run('DELETE FROM bot_route_subscriptions WHERE identity_id=?',id);run('DELETE FROM bot_links WHERE identity_id=?',id);run("UPDATE bot_outbox SET status='cancelled',payload='{}' WHERE identity_id=? AND status IN ('pending','retry')",id);run("UPDATE bot_identities SET user_id=NULL,marketing=0,state_json='{}' WHERE id=?",id);});
  }
  function subscription(id,data,subscriptionId) {
   actor(id);
