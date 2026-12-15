@@ -4,6 +4,8 @@ import {parseEnv} from 'node:util';
 import {lookup} from 'node:dns/promises';
 import {spawnSync} from 'node:child_process';
 import {isIP} from 'node:net';
+import {request} from 'node:https';
+import {checkServerIdentity} from 'node:tls';
 
 const config=process.argv[2]?parseEnv(readFileSync(process.argv[2],'utf8')):process.env;
 const token=config.TELEGRAM_BOT_TOKEN||'';
@@ -20,17 +22,31 @@ try{
  const data=await response.json();const addresses=(data.Answer||[]).filter(r=>r.type===1&&isIP(r.data)===4).map(r=>r.data);
  console.log('TELEGRAM_PUBLIC_DNS',JSON.stringify({http:response.status,answerCount:addresses.length}));
  for(const address of addresses.slice(0,3)){
-  const result=spawnSync('curl',['-4','--noproxy','*','--resolve','api.telegram.org:443:'+address,'--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
-  console.log('TELEGRAM_RESOLVED_HTTPS',JSON.stringify({exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
+  const result=spawnSync('curl',['-4','--noproxy','*','--resolve','api.telegram.org:443:'+address,'--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code} %{time_connect} %{time_appconnect}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
+  const metrics=(result.stdout||'').trim().split(' ');
+  console.log('TELEGRAM_RESOLVED_HTTPS',JSON.stringify({exit:result.status,http:Number(metrics[0])||0,tcpEstablished:Number(metrics[1])>0,tlsEstablished:Number(metrics[2])>0}));
  }
 }catch(error){console.log('TELEGRAM_PUBLIC_DNS',JSON.stringify(networkError(error)))}
 try{
  const response=await fetch('https://api.telegram.org/',{redirect:'manual',signal:AbortSignal.timeout(6000)});
  console.log('TELEGRAM_HTTPS',JSON.stringify({http:response.status}));await response.body?.cancel();
 }catch(error){console.log('TELEGRAM_HTTPS',JSON.stringify(networkError(error)))}
+for(const sendServerName of [true,false])await new Promise(resolve=>{
+ const req=request('https://api.telegram.org/',{method:'GET',family:4,servername:sendServerName?'api.telegram.org':'',rejectUnauthorized:true,checkServerIdentity:(_,certificate)=>checkServerIdentity('api.telegram.org',certificate),signal:AbortSignal.timeout(6000)},res=>{
+  console.log('TELEGRAM_VERIFIED_TLS',JSON.stringify({sendServerName,http:res.statusCode}));res.destroy();resolve();
+ });
+ req.on('error',error=>{console.log('TELEGRAM_VERIFIED_TLS',JSON.stringify({sendServerName,...networkError(error)}));resolve()});req.end();
+});
 for(const tls of ['1.2','1.3']){
  const result=spawnSync('curl',['-4','--noproxy','*','--tlsv'+tls,'--tls-max',tls,'--http1.1','--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
  console.log('TELEGRAM_IPV4_TLS',JSON.stringify({tls,exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
+}
+if(process.argv[2]){
+ // Inspect locally; raw rules never leave the VPS. Export only a coarse diagnostic flag.
+ const result=spawnSync('iptables',['-S','OUTPUT'],{encoding:'utf8',timeout:5000});
+ const rules=result.stdout||'';
+ const mayFilter=result.status===0?(!rules.includes('-P OUTPUT ACCEPT')||/^-A OUTPUT /m.test(rules)):null;
+ console.log('TELEGRAM_OUTBOUND_FILTER_CHECK',JSON.stringify({localOutputFilterMayRestrictConnections:mayFilter}));
 }
 {
  const result=spawnSync('curl',['-6','--noproxy','*','--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
