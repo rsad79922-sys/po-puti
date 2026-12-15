@@ -13,7 +13,7 @@ const fetcher=async(url,options)=>{
  return new Response(JSON.stringify(method.startsWith('groups.')?{response}:{ok:true,result:response}));
 };
 const values=await prepareBotCredentials({telegramToken,vkToken,vkGroupId:'1234'},{fetcher});
-assert.equal(values.TELEGRAM_BOT_USERNAME,'poputi_fixture_bot');assert.equal(values.VK_CONFIRMATION_CODE,'confirmation');assert.match(values.TELEGRAM_WEBHOOK_SECRET,/^[a-f0-9]{64}$/);
+assert.equal(values.TELEGRAM_BOT_USERNAME,'poputi_fixture_bot');assert.equal(values.VK_CONFIRMATION_CODE,'confirmation');assert.match(values.TELEGRAM_WEBHOOK_SECRET,/^[a-f0-9]{64}$/);assert.match(values.VK_CALLBACK_SECRET,/^[a-f0-9]{48}$/,'VK secret_key must fit the documented maximum of 50 characters');
 assert(!calls.some(c=>c.method==='setWebhook'),'credential validation does not change callbacks');
 await assert.rejects(prepareBotCredentials({telegramToken:'unsafe\nvalue'},{fetcher}),/format/);
 await assert.rejects(prepareBotCredentials({vkToken,vkGroupId:'-1'},{fetcher}),/Invalid/);

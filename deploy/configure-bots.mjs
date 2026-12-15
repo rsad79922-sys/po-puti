@@ -33,7 +33,7 @@ export async function prepareBotCredentials(input,{fetcher=fetch}={}) {
   if(!/^[A-Za-z0-9._-]{20,4096}$/.test(input.vkToken)||!/^\d{1,15}$/.test(String(input.vkGroupId))||Number(input.vkGroupId)<=0)throw Error('Invalid VK token or community ID');
   const response=await provider('groups.getCallbackConfirmationCode',{access_token:input.vkToken,group_id:input.vkGroupId},{fetcher});
   if(!/^[A-Za-z0-9_-]{1,256}$/.test(response?.code||''))throw Error('VK confirmation code missing');
-  values.VK_BOT_TOKEN=input.vkToken;values.VK_GROUP_ID=String(input.vkGroupId);values.VK_CALLBACK_SECRET=randomBytes(32).toString('hex');values.VK_CONFIRMATION_CODE=response.code;
+  values.VK_BOT_TOKEN=input.vkToken;values.VK_GROUP_ID=String(input.vkGroupId);values.VK_CALLBACK_SECRET=randomBytes(24).toString('hex');values.VK_CONFIRMATION_CODE=response.code;
  }
  if(!Object.keys(values).length)throw Error('Supply at least one bot credential');
  return values;
