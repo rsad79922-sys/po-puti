@@ -10,7 +10,7 @@ on:
         required: false
         default: full
         type: choice
-        options: [full, telegram, vk, publications, vk-oauth]
+        options: [full, telegram, vk, publications, vk-oauth, vk-server-oauth]
       vk_application_id:
         description: Public VK application ID for tokenless OAuth parameter diagnosis
         required: false
@@ -33,6 +33,28 @@ concurrency:
   group: ${{ inputs.operation == 'repair-vk-messaging' && 'po-puti-production' || 'po-puti-readonly-inspection' }}
   cancel-in-progress: false
 jobs:
+  vk-server-oauth:
+    if: inputs.scope == 'vk-server-oauth' && inputs.operation == 'inspect'
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Read server OAuth readiness and verify the actual VK post without exposing secrets
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/vk-server-oauth-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          ssh -i "$ssh_dir/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 \
+            "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-server-oauth.mjs
   vk-oauth:
     if: inputs.scope == 'vk-oauth' && inputs.operation == 'inspect'
     runs-on: ubuntu-24.04
@@ -48,7 +70,7 @@ jobs:
           VK_SCOPE_PHASE: ${{ inputs.vk_scope_phase }}
         run: node scripts/probe-vk-oauth.mjs
   inspect:
-    if: inputs.operation != 'repair-vk-messaging' && inputs.scope != 'vk-oauth'
+    if: inputs.operation != 'repair-vk-messaging' && inputs.scope != 'vk-oauth' && inputs.scope != 'vk-server-oauth'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
