@@ -9,6 +9,9 @@ async function vk(method,extra={}){
  const data=await response.json();if(!response.ok||data.error)throw Error('provider');return data.response;
 }
 try{
+ const communityResponse=await vk('groups.getById');
+ const community=(Array.isArray(communityResponse)?communityResponse:communityResponse?.groups)?.find(g=>String(g.id)===config.VK_GROUP_ID);
+ if(community)console.log('VK_PUBLIC_COMMUNITY',JSON.stringify({id:Number(community.id),name:String(community.name||'').slice(0,200),screenName:/^[A-Za-z0-9_.]{1,100}$/.test(community.screen_name||'')?community.screen_name:null}));
  const response=await fetch('http://127.0.0.1:'+(config.PORT||8080)+'/api/health',{redirect:'error',signal:AbortSignal.timeout(5000)}),data=await response.json();
  console.log('VK_APPLICATION_HEALTH',JSON.stringify({ok:response.ok&&data.ok===true}));
  const servers=await vk('groups.getCallbackServers'),server=servers?.items?.find(s=>s.url===config.PUBLIC_ORIGIN+'/api/bots/webhook/vk');
