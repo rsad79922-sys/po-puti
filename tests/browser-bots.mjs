@@ -28,6 +28,7 @@ try{
  await page.reload();await page.locator('#profile-form').waitFor();await page.goto(app.base+'/#/admin');
  await page.locator('[data-v3-action="admin-section"][data-section="bots"]').click();
  await page.locator('[data-bot-form="campaign"]').waitFor();
+ await page.locator('[data-community-publications]').waitFor();assert.equal(await page.locator('[data-publication-channel]:disabled').count(),2);
  await page.locator('[data-bot-form="campaign"] [name="source"]').fill('<img src=x onerror=window.xss=1>');
  await page.locator('[data-bot-form="campaign"] [type="submit"]').click();await page.locator('[data-bot-material]').waitFor();assert.equal(await page.evaluate(()=>window.xss),undefined);
  await page.locator('[data-bot-material]').click();await page.locator('#dialog-title').filter({hasText:'Материалы для ChatGPT'}).waitFor();await page.locator('[data-action="modal-close"]').first().click();

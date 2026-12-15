@@ -10,7 +10,7 @@ export const botCity=s=>String(s||'').normalize('NFC').trim().toLocaleLowerCase(
 export const BOT_MENU=[['🔍 Найти поездку','search'],['🚘 Предложить поездку','publish'],['🔔 Подписаться на маршрут','subscribe'],['📅 Мои поездки','trips'],['👤 Мой профиль','profile'],['📲 Открыть приложение','app'],['🤝 Пригласить друга','invite'],['⚙️ Настройки','settings'],['❓ Помощь','help']];
 const equal=(a,b)=>a&&b&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 
-export function createBots(life,{env=process.env,call,search,places,privacy,transport=botTransport({env})}={}) {
+export function createBots(life,{env=process.env,call,search,places,privacy,communityPublications=null,transport=botTransport({env})}={}) {
  const {get,all,run,tx,clock}=life,origin=env.PUBLIC_ORIGIN||'';
  let stopped=false,inFlight=null,timer=null,lastMaintenance=0;
  const configured=botConfiguration(env);
@@ -121,7 +121,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,tran
   const visit=randomUUID();run('INSERT INTO bot_visits VALUES(?,?,?,?)',visit,code,channel,clock());
   return {url:targets[channel],visit};
  }
- const ctx={life,env,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport};
+ const ctx={life,env,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
  const conversation=botConversations(ctx),admin=botsAdmin({...ctx,configured,campaignLinks,transport});
  function receive(platform,data,headers) {
   if(!configured[platform])throw fail('Бот не настроен',503);

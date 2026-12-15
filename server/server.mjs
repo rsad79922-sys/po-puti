@@ -27,6 +27,8 @@ import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
 import {migrateBots} from './bots-schema.mjs';
 import {createBots} from './bots.mjs';
+import {migrateCommunityPublications} from './community-publications-schema.mjs';
+import {createCommunityPublications} from './community-publications.mjs';
 import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
 process.umask(0o077);
@@ -67,6 +69,7 @@ await migrateWanted(database,DATA);
 migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
 await migrateBots(database,DATA);
+await migrateCommunityPublications(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
@@ -266,7 +269,9 @@ function searchPrivate(params,size=50){
   const privateRides=rows("SELECT r.*, (SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted') occupied_seats FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.created<=? AND (r.date,r.time,r.id)>(?,?,?) AND r.cancelled=0 AND r.moderation_blocked=0 AND u.blocked_at IS NULL AND (r.departure_at>? OR (r.departure_at IS NULL AND r.date>=?)) AND (?='' OR casefold(r.origin)=casefold(?)) AND (?='' OR casefold(r.destination)=casefold(?)) AND (?='' OR r.date=?) AND r.seats-(SELECT COALESCE(SUM(seats),0) FROM requests WHERE ride_id=r.id AND status='accepted')>=? ORDER BY r.date,r.time,r.id LIMIT ? OFFSET ?",cursor.asOf,cursor.date,cursor.time,cursor.id,now(),isoDay(),sourceFrom,sourceFrom,sourceTo,sourceTo,date,date,seats,size+1,offset).map(r=>({type:'private_ride',...publicRide(r)}));
  const last=privateRides[size-1];return {items:privateRides.slice(0,size),nextCursor:privateRides.length>size?Buffer.from(JSON.stringify({date:last.date,time:last.time,id:last.id,asOf:cursor.asOf})).toString('base64url'):null};
 }
-const bots=createBots(life,{privacy,search:searchPrivate,places:query=>roadRouter.places(query,{cityOnly:true}),call:async(user,path,method,data,source)=>{
+const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide});
+communityPublications.start();
+const bots=createBots(life,{privacy,communityPublications,search:searchPrivate,places:query=>roadRouter.places(query,{cityOnly:true}),call:async(user,path,method,data,source)=>{
  if(!/^\/api\/(?:rides(?:\/[\w-]+\/cancel)?|requests(?:\/[\w-]+\/(?:accept|reject|cancel))?|routes\/estimate|messages)$/.test(path))throw jsonError('Недопустимая операция бота',403);
  const req={method,url:path,headers:{},socket:{remoteAddress:'bot'},[BOT_ACTOR]:user.id,[BOT_PLATFORM]:source.platform};return handleApi(req,{setHeader(){}},path,data);
 }});
@@ -509,7 +514,7 @@ server.headersTimeout=10000;
 server.keepAliveTimeout=5000;
 server.maxRequestsPerSocket=1000;
 for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
- if(stopping)return;stopping=true;clearInterval(lifecycleTimer);const botsStopped=bots.stop();
+ if(stopping)return;stopping=true;clearInterval(lifecycleTimer);const botsStopped=Promise.all([bots.stop(),communityPublications.stop()]);
  const deadline=setTimeout(()=>process.exit(1),15000);deadline.unref();
  server.close(async()=>{await botsStopped;if(pushInFlight)await pushInFlight;busCache.close();database.close();clearTimeout(deadline);process.exit(0)});
  server.closeIdleConnections();
