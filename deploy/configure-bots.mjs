@@ -16,6 +16,7 @@ export function safeBotSetupFailure(error){
  const reasons=new Map([
   ['Invalid Telegram token format','invalid_telegram_token_format'],['Telegram token does not identify a bot','telegram_identity_invalid'],
   ['Invalid VK token or community ID','invalid_vk_token_or_group_id'],['VK confirmation code missing','vk_confirmation_code_missing'],
+  ['Invalid VK token format','invalid_vk_token_format'],['Invalid VK community ID','invalid_vk_group_id'],
   ['Existing env must be a private regular file','env_permissions_invalid'],['Existing PUBLIC_ORIGIN must be an HTTPS origin','public_origin_invalid'],
   ['Existing DATA_DIR missing','data_dir_missing'],['Existing application must be running','application_not_running'],
   ['Deploy verified bot release before configuring providers','bot_schema_missing'],['Backup integrity failed','backup_integrity_failed'],
@@ -31,6 +32,15 @@ function noteSetupStage(stage){setupStage=stage;console.log('BOT_SETUP_STAGE: '+
 export function readBotEnv(text,name) {
  const line=text.split('\n').filter(l=>l.startsWith(name+'=')).at(-1);if(!line)return '';
  const value=line.slice(name.length+1).trim();return /^"[^"]*"$/.test(value)||/^'[^']*'$/.test(value)?value.slice(1,-1):value;
+}
+export function normalizeVkGroupId(value){
+ const raw=String(value??'').trim(),numeric=text=>/^\d{1,15}$/.test(text)&&Number(text)>0?String(Number(text)):'';
+ if(numeric(raw))return numeric(raw);
+ try{
+  const url=new URL(/^https?:\/\//i.test(raw)?raw:'https://'+raw);
+  if(!['https:','http:'].includes(url.protocol)||!['vk.com','vk.ru','m.vk.com','m.vk.ru'].includes(url.hostname)||url.username||url.password||url.port)return '';
+  const match=url.pathname.match(/^\/(?:club|public|write-)(\d{1,15})\/?$/i);return match?numeric(match[1]):'';
+ }catch{return ''}
 }
 async function provider(method,payload,{fetcher=fetch,telegramToken}={}) {
  const telegram=method.startsWith('telegram/');
@@ -52,10 +62,11 @@ export async function prepareBotCredentials(input,{fetcher=fetch}={}) {
   values.TELEGRAM_BOT_TOKEN=input.telegramToken;values.TELEGRAM_BOT_USERNAME=me.username;values.TELEGRAM_WEBHOOK_SECRET=randomBytes(32).toString('hex');
  }
  if(input.vkToken){
-  if(!/^[A-Za-z0-9._-]{20,4096}$/.test(input.vkToken)||!/^\d{1,15}$/.test(String(input.vkGroupId))||Number(input.vkGroupId)<=0)throw Error('Invalid VK token or community ID');
-  const response=await provider('groups.getCallbackConfirmationCode',{access_token:input.vkToken,group_id:input.vkGroupId},{fetcher});
+  if(!/^[A-Za-z0-9._-]{20,4096}$/.test(input.vkToken))throw Error('Invalid VK token format');
+  const groupId=normalizeVkGroupId(input.vkGroupId);if(!groupId)throw Error('Invalid VK community ID');
+  const response=await provider('groups.getCallbackConfirmationCode',{access_token:input.vkToken,group_id:groupId},{fetcher});
   if(!/^[A-Za-z0-9_-]{1,256}$/.test(response?.code||''))throw Error('VK confirmation code missing');
-  values.VK_BOT_TOKEN=input.vkToken;values.VK_GROUP_ID=String(input.vkGroupId);values.VK_CALLBACK_SECRET=randomBytes(24).toString('hex');values.VK_CONFIRMATION_CODE=response.code;
+  values.VK_BOT_TOKEN=input.vkToken;values.VK_GROUP_ID=groupId;values.VK_CALLBACK_SECRET=randomBytes(24).toString('hex');values.VK_CONFIRMATION_CODE=response.code;
  }
  if(!Object.keys(values).length)throw Error('Supply at least one bot credential');
  return values;

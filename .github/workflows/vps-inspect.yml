@@ -38,14 +38,11 @@ jobs:
           VK_GROUP: ${{ secrets.POPUTI_VK_GROUP_ID }}
         run: |
           node --input-type=module <<'JS'
-          import {prepareBotCredentials,safeBotSetupFailure} from './deploy/configure-bots.mjs';
+          import {prepareBotCredentials,safeBotSetupFailure,normalizeVkGroupId} from './deploy/configure-bots.mjs';
           const token=process.env.VK_TOKEN||'',group=process.env.VK_GROUP||'';
           const tokenFormat=value=>/^[A-Za-z0-9._-]{20,4096}$/.test(value);
           const groupFormat=value=>/^\d{1,15}$/.test(value)&&Number(value)>0;
-          let canonicalGroup=group.trim();
-          if(!groupFormat(canonicalGroup)){
-            try{const u=new URL(/^https?:\/\//i.test(canonicalGroup)?canonicalGroup:'https://'+canonicalGroup);if(['vk.com','vk.ru','m.vk.com','m.vk.ru'].includes(u.hostname)){const m=u.pathname.match(/^\/(?:club|public|write-)(\d{1,15})\/?$/);if(m)canonicalGroup=m[1];}}catch{}
-          }
+          const canonicalGroup=normalizeVkGroupId(group);
           console.log('VK_INPUT_FORMAT',JSON.stringify({tokenFormat:tokenFormat(token),groupFormat:groupFormat(group),tokenSurroundingWhitespace:token!==token.trim(),groupSurroundingWhitespace:group!==group.trim(),trimmedTokenFormat:tokenFormat(token.trim()),canonicalGroupFormat:groupFormat(canonicalGroup)}));
           try{await prepareBotCredentials({vkToken:token.trim(),vkGroupId:canonicalGroup});console.log('VK_CREDENTIALS_CHECK_OK: read-only provider validation succeeded');}
           catch(error){console.log('VK_CREDENTIALS_CHECK_FAILED: '+safeBotSetupFailure(error));}
