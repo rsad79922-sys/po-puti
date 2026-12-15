@@ -10,7 +10,7 @@ on:
         required: false
         default: full
         type: choice
-        options: [full, telegram, vk]
+        options: [full, telegram, vk, publications]
       operation:
         description: Inspect only or enable VK bot features and retry rejected dialog replies
         required: false
@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: '24'
       - name: Check Telegram credentials and connectivity on the runner without changing callbacks
-        if: inputs.scope != 'vk'
+        if: inputs.scope != 'vk' && inputs.scope != 'publications'
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
         run: node scripts/probe-telegram.mjs
@@ -54,8 +54,19 @@ jobs:
           try{await prepareBotCredentials({vkToken:token.trim(),vkGroupId:canonicalGroup});console.log('VK_CREDENTIALS_CHECK_OK: read-only provider validation succeeded');}
           catch(error){console.log('VK_CREDENTIALS_CHECK_FAILED: '+safeBotSetupFailure(error));}
           JS
+      - name: Check publication credential availability without publishing
+        if: inputs.scope == 'publications'
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
+          VK_WALL_TOKEN: ${{ secrets.POPUTI_VK_WALL_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {prepareBotCredentials,safeBotSetupFailure} from './deploy/configure-bots.mjs';
+          console.log('COMMUNITY_PROTECTED_SECRETS',JSON.stringify({telegramTokenPresent:!!process.env.TELEGRAM_TOKEN,vkWallTokenPresent:!!process.env.VK_WALL_TOKEN}));
+          if(process.env.TELEGRAM_TOKEN)try{await prepareBotCredentials({telegramToken:process.env.TELEGRAM_TOKEN});console.log('COMMUNITY_TELEGRAM_TOKEN_OK');}catch(error){console.log('COMMUNITY_TELEGRAM_TOKEN_FAILED: '+safeBotSetupFailure(error));}
+          JS
       - name: Check existing GitHub Timetables secret on the runner only
-        if: inputs.scope != 'telegram' && inputs.scope != 'vk'
+        if: inputs.scope != 'telegram' && inputs.scope != 'vk' && inputs.scope != 'publications'
         env:
           YANDEX_RASP_API_KEY: ${{ secrets.YANDEX_RASP_API_KEY }}
         run: |
@@ -66,10 +77,10 @@ jobs:
             echo 'RASP_SECRET_NOT_AVAILABLE: no value requested or disclosed.'
           fi
       - name: Install runtime dependencies for isolated public-city probe
-        if: inputs.scope != 'telegram' && inputs.scope != 'vk'
+        if: inputs.scope != 'telegram' && inputs.scope != 'vk' && inputs.scope != 'publications'
         run: npm ci --omit=dev --ignore-scripts
       - name: Check real Timetables catalog and public-city search without live user data
-        if: inputs.scope != 'telegram' && inputs.scope != 'vk'
+        if: inputs.scope != 'telegram' && inputs.scope != 'vk' && inputs.scope != 'publications'
         env:
           YANDEX_RASP_API_KEY: ${{ secrets.YANDEX_RASP_API_KEY }}
         run: |
@@ -96,7 +107,11 @@ jobs:
           key_file="$ssh_dir/key"
           hosts_file="$ssh_dir/known_hosts"
           port="${DEPLOY_PORT:-22}"
-          if [[ "$INSPECT_SCOPE" == vk ]]; then
+          if [[ "$INSPECT_SCOPE" == publications ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-community-publications.mjs
+          elif [[ "$INSPECT_SCOPE" == vk ]]; then
             ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
               "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-state.mjs
@@ -105,7 +120,7 @@ jobs:
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
               "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
           fi
-          if [[ "$INSPECT_SCOPE" != vk ]]; then
+          if [[ "$INSPECT_SCOPE" != vk && "$INSPECT_SCOPE" != publications ]]; then
             ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
               "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
