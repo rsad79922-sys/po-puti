@@ -15,6 +15,12 @@ on:
         description: Public VK application ID for tokenless OAuth parameter diagnosis
         required: false
         type: string
+      vk_scope_phase:
+        description: Compare required scope or isolate additional scopes
+        required: false
+        default: baseline
+        type: choice
+        options: [baseline, additional]
       operation:
         description: Inspect only or enable VK bot features and retry rejected dialog replies
         required: false
@@ -39,6 +45,7 @@ jobs:
       - name: Validate public OAuth parameters without login or credentials
         env:
           VK_APPLICATION_ID: ${{ inputs.vk_application_id }}
+          VK_SCOPE_PHASE: ${{ inputs.vk_scope_phase }}
         run: node scripts/probe-vk-oauth.mjs
   inspect:
     if: inputs.operation != 'repair-vk-messaging' && inputs.scope != 'vk-oauth'

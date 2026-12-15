@@ -35,5 +35,6 @@ async function probe(scope){
   return {...summary,error:'too_many_redirects'};
  }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
 }
-const results=await Promise.all([null,'wall','wall,groups,offline'].map(probe));
+const scopes=process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
+const results=await Promise.all(scopes.map(probe));
 for(const result of results)console.log('VK_PUBLIC_OAUTH_PROBE',JSON.stringify(result));
