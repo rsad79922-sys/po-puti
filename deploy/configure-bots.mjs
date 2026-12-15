@@ -7,7 +7,7 @@ import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {botConfiguration} from '../server/bots-transport.mjs';
 
-const providerMethods=new Set(['telegram/getMe','telegram/setWebhook','telegram/getWebhookInfo','groups.getCallbackConfirmationCode','groups.getCallbackServers','groups.editCallbackServer','groups.addCallbackServer','groups.setCallbackSettings','groups.getCallbackSettings']);
+const providerMethods=new Set(['telegram/getMe','telegram/setWebhook','telegram/getWebhookInfo','groups.getCallbackConfirmationCode','groups.getCallbackServers','groups.editCallbackServer','groups.addCallbackServer','groups.setCallbackSettings','groups.getCallbackSettings','groups.setSettings']);
 class BotProviderFailure extends Error {
  constructor(method,reason){super('Provider request failed; credentials redacted');this.method=method;this.reason=reason;}
 }
@@ -22,7 +22,8 @@ export function safeBotSetupFailure(error){
   ['Deploy verified bot release before configuring providers','bot_schema_missing'],['Backup integrity failed','backup_integrity_failed'],
   ['Application health failed; channels remain disabled','application_health_failed'],['Configuration rolled back after restart failure','restart_failed_rolled_back'],
   ['Health unit installation failed','health_unit_install_failed'],['Health unit reload failed','health_unit_reload_failed'],
-  ['Telegram webhook verification failed','telegram_webhook_mismatch'],['VK callback server ID missing','vk_callback_server_id_missing'],['VK message_new subscription missing','vk_message_new_missing']
+  ['Telegram webhook verification failed','telegram_webhook_mismatch'],['VK callback server ID missing','vk_callback_server_id_missing'],['VK message_new subscription missing','vk_message_new_missing'],
+  ['VK bot capabilities were not enabled','vk_bot_capabilities_not_enabled']
  ]);
  return reasons.get(error?.message)||'unexpected_error';
 }
@@ -84,6 +85,10 @@ export async function writeBotEnv(path,values,backupDir) {
  try{await writeFile(temp,updated,{flag:'wx',mode:stat.mode&0o777});await chown(temp,stat.uid,stat.gid);await chmod(temp,stat.mode&0o777);await rename(temp,path);}finally{await rm(temp,{force:true});}
  return {origin,saved,oldText:text,env:{PUBLIC_ORIGIN:origin,...values}};
 }
+export async function enableVkCommunityBot(env,{fetcher=fetch}={}){
+ const result=await provider('groups.setSettings',{access_token:env.VK_BOT_TOKEN,group_id:env.VK_GROUP_ID,messages:1,bots_capabilities:1,bots_start_button:1},{fetcher});
+ if(result!==1)throw Error('VK bot capabilities were not enabled');
+}
 export async function registerBotProviders(env,{fetcher=fetch}={}) {
  const configured=botConfiguration(env),done=[];
  if(configured.telegram){
@@ -93,6 +98,7 @@ export async function registerBotProviders(env,{fetcher=fetch}={}) {
   done.push('telegram');
  }
  if(configured.vk){
+  await enableVkCommunityBot(env,{fetcher});
   const common={access_token:env.VK_BOT_TOKEN,group_id:env.VK_GROUP_ID},url=env.PUBLIC_ORIGIN+'/api/bots/webhook/vk';
   const servers=await provider('groups.getCallbackServers',common,{fetcher});
   const old=servers?.items?.find(s=>s.url===url||s.title==='PoPuti');

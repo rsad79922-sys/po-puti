@@ -9,7 +9,7 @@ const calls=[],telegramToken='123456:'+'x'.repeat(35),vkToken='vk1.'+'y'.repeat(
 const fetcher=async(url,options)=>{
  const method=new URL(url).pathname.split('/').at(-1);
  const body=options.body instanceof URLSearchParams?Object.fromEntries(options.body):JSON.parse(options.body);calls.push({method,body});
- const response={getMe:{is_bot:true,username:'poputi_fixture_bot'},getWebhookInfo:{url:'https://app.example.test/api/bots/webhook/telegram'},'groups.getCallbackConfirmationCode':{code:'confirmation'},'groups.getCallbackServers':{items:[{id:7,title:'PoPuti',url:'https://app.example.test/api/bots/webhook/vk'}]},'groups.getCallbackSettings':{events:{message_new:1}}}[method]??true;
+ const response={getMe:{is_bot:true,username:'poputi_fixture_bot'},getWebhookInfo:{url:'https://app.example.test/api/bots/webhook/telegram'},'groups.getCallbackConfirmationCode':{code:'confirmation'},'groups.getCallbackServers':{items:[{id:7,title:'PoPuti',url:'https://app.example.test/api/bots/webhook/vk'}]},'groups.getCallbackSettings':{events:{message_new:1}},'groups.setSettings':1}[method]??true;
  return new Response(JSON.stringify(method.startsWith('groups.')?{response}:{ok:true,result:response}));
 };
 const values=await prepareBotCredentials({telegramToken,vkToken,vkGroupId:'1234'},{fetcher});
@@ -45,6 +45,7 @@ try{
  assert(!calls.some(c=>c.method==='groups.addCallbackServer'),'reconfiguration updates existing callback instead of creating duplicates');
  assert(calls.some(c=>c.method==='setWebhook'&&c.body.drop_pending_updates===false));
  assert(calls.some(c=>c.method==='groups.setCallbackSettings'&&c.body.message_new==='1'));
+ assert(calls.some(c=>c.method==='groups.setSettings'&&c.body.messages==='1'&&c.body.bots_capabilities==='1'&&c.body.bots_start_button==='1'),'VK keyboards and Start button must be enabled before activating callbacks');
  await chmod(file,0o644);await assert.rejects(writeBotEnv(file,values,backup),/private/);
  console.log('PASS: provider identity/permissions validation, protected env backup/atomic update, unrelated settings preserved, callback registration and idempotent VK reconfiguration');
 }finally{await rm(dir,{recursive:true,force:true});}

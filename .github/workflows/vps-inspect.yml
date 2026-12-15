@@ -1,4 +1,4 @@
-name: Read-only publication preflight
+name: VPS diagnostics and VK recovery
 on:
   push:
     branches: [ops/reinstall-publication-20261114]
@@ -11,13 +11,20 @@ on:
         default: full
         type: choice
         options: [full, telegram, vk]
+      operation:
+        description: Inspect only or enable VK bot features and retry rejected dialog replies
+        required: false
+        default: inspect
+        type: choice
+        options: [inspect, repair-vk-messaging]
 permissions:
   contents: read
 concurrency:
-  group: po-puti-production
+  group: ${{ inputs.operation == 'repair-vk-messaging' && 'po-puti-production' || 'po-puti-readonly-inspection' }}
   cancel-in-progress: false
 jobs:
   inspect:
+    if: inputs.operation != 'repair-vk-messaging'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
@@ -69,7 +76,6 @@ jobs:
           set +x
           if [ -n "$YANDEX_RASP_API_KEY" ]; then node scripts/probe-timetables-live.mjs; fi
       - name: Inspect deployment prerequisites without changing the server
-        if: inputs.scope != 'vk'
         env:
           DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
@@ -90,14 +96,20 @@ jobs:
           key_file="$ssh_dir/key"
           hosts_file="$ssh_dir/known_hosts"
           port="${DEPLOY_PORT:-22}"
-          if [[ "$INSPECT_SCOPE" != telegram ]]; then
+          if [[ "$INSPECT_SCOPE" == vk ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-state.mjs
+          elif [[ "$INSPECT_SCOPE" != telegram ]]; then
             ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
               "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
           fi
-          ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
-            "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
+          if [[ "$INSPECT_SCOPE" != vk ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
+          fi
       - name: Save public deployment key for owner console recovery
         if: always() && inputs.scope != 'vk'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -106,3 +118,39 @@ jobs:
           path: ${{ runner.temp }}/po-puti-deploy.pub
           if-no-files-found: ignore
           retention-days: 1
+  verify-vk-repair:
+    if: inputs.operation == 'repair-vk-messaging'
+    uses: ./.github/workflows/verify.yml
+  repair-vk-messaging:
+    if: inputs.operation == 'repair-vk-messaging'
+    needs: verify-vk-repair
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Enable the owner's VK bot features and retry existing API 912 dialog failures
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/vk-repair-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          test "$DEPLOY_USER" = root
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          stage="/var/lib/po-puti-bots-setup/vk-repair-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "test -f /opt/po-puti/server/bots.mjs && install -d -m 0700 '$stage/server' '$stage/deploy'"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" deploy/configure-bots.mjs deploy/repair-vk-messaging.mjs "$host:$stage/deploy/"
+          scp "${options[@]}" -P "${DEPLOY_PORT:-22}" server/bots-transport.mjs "$host:$stage/server/bots-transport.mjs"
+          ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/repair-vk-messaging.mjs'"
