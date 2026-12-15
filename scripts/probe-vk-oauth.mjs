@@ -1,0 +1,39 @@
+// Public authorization-parameter validation only. No cookies, credentials, login,
+// permission grants, token receipt or API writes. Never print redirect URLs/bodies.
+import {randomBytes} from 'node:crypto';
+const appId=process.env.VK_APPLICATION_ID||process.argv[2]||'';
+if(!/^\d{1,20}$/.test(appId))throw Error('A public VK application ID is required');
+const hosts=new Set(['oauth.vk.com','oauth.vk.ru','id.vk.com','id.vk.ru','login.vk.com','login.vk.ru']);
+async function probe(scope){
+ const first=new URL('https://oauth.vk.com/authorize');
+ for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:'https://oauth.vk.com/blank.html',response_type:'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
+ if(scope!==null)first.searchParams.set('scope',scope);
+ const summary={applicationId:appId,requestedScope:scope??'default'};let url=first;
+ try{
+  for(let n=0;n<6;n++){
+   const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(10000)});
+   if([301,302,303,307,308].includes(response.status)){
+    const location=response.headers.get('location');await response.body?.cancel();if(!location)return {...summary,error:'redirect_without_location'};
+    const next=new URL(location,url);
+    if(next.protocol!=='https:'||!hosts.has(next.hostname)||next.username||next.password||next.port)return {...summary,error:'redirect_outside_official_auth_hosts'};
+    const query=new URLSearchParams(next.hash.slice(1));
+    if(['access_token','code','id_token'].some(k=>next.searchParams.has(k)||query.has(k)))return {...summary,error:'unexpected_credential_in_redirect'};
+    url=next;continue;
+   }
+   const text=await response.text();if(text.length>2000000)return {...summary,error:'response_too_large'};
+   const result={...summary,http:response.status,responseHost:url.hostname};
+   try{
+    const body=JSON.parse(text);
+    for(const k of ['error','error_description'])if(typeof body[k]==='string')result[k]=body[k].replace(/[\r\n]/g,' ').slice(0,200);
+    result.json=true;
+   }catch{
+    const title=text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
+    result.html=true;result.title=title?.replace(/\s+/g,' ').trim().slice(0,120)||null;
+   }
+   return result;
+  }
+  return {...summary,error:'too_many_redirects'};
+ }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
+}
+const results=await Promise.all([null,'wall','wall,groups,offline'].map(probe));
+for(const result of results)console.log('VK_PUBLIC_OAUTH_PROBE',JSON.stringify(result));

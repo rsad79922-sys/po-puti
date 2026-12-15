@@ -10,7 +10,11 @@ on:
         required: false
         default: full
         type: choice
-        options: [full, telegram, vk, publications]
+        options: [full, telegram, vk, publications, vk-oauth]
+      vk_application_id:
+        description: Public VK application ID for tokenless OAuth parameter diagnosis
+        required: false
+        type: string
       operation:
         description: Inspect only or enable VK bot features and retry rejected dialog replies
         required: false
@@ -23,8 +27,21 @@ concurrency:
   group: ${{ inputs.operation == 'repair-vk-messaging' && 'po-puti-production' || 'po-puti-readonly-inspection' }}
   cancel-in-progress: false
 jobs:
+  vk-oauth:
+    if: inputs.scope == 'vk-oauth' && inputs.operation == 'inspect'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Validate public OAuth parameters without login or credentials
+        env:
+          VK_APPLICATION_ID: ${{ inputs.vk_application_id }}
+        run: node scripts/probe-vk-oauth.mjs
   inspect:
-    if: inputs.operation != 'repair-vk-messaging'
+    if: inputs.operation != 'repair-vk-messaging' && inputs.scope != 'vk-oauth'
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
