@@ -54,7 +54,6 @@ export function createBots(life,{env=process.env,call,search,places,privacy,tran
   if(typeof token!=='string'||!/^[\w-]{43}$/.test(token))throw fail('Ссылка недействительна или устарела',410);
   const link=get('SELECT l.*,i.platform,i.external_id,i.active FROM bot_links l JOIN bot_identities i ON i.id=l.identity_id WHERE token_hash=? AND expires>?',botHash(token),clock());
   if(!link||!link.active||link.attempts>=5)throw fail('Ссылка недействительна или устарела',410);
-  if(user.role!=='user')throw fail('Для бота используйте обычный аккаунт пользователя',403);
   if(link.pending_user_id&&link.pending_user_id!==user.id)throw fail('Ссылка уже подтверждается другим аккаунтом',409);
   const old=get('SELECT id FROM bot_identities WHERE user_id=? AND platform=? AND id<>?',user.id,link.platform,link.identity_id);
   if(old)throw fail('Аккаунт уже связан с другим ботом этой платформы. Сначала отключите прежнюю привязку в профиле.',409);
@@ -72,7 +71,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,tran
   run('UPDATE bot_links SET attempts=attempts+1 WHERE token_hash=?',l.token_hash);
   if(!/^\d{6}$/.test(code)||!equal(l.code_hash,botHash(l.token_hash+':'+code)))throw fail('Неверный код подтверждения. Код отображается на сайте.');
   const user=get('SELECT * FROM users WHERE id=? AND blocked_at IS NULL',l.pending_user_id);
-  if(!user||user.role!=='user'||privacy.isUnavailable(user.id))throw fail('Аккаунт недоступен',403);
+  if(!user||privacy.isUnavailable(user.id))throw fail('Аккаунт недоступен',403);
   const i=identity(id),old=get('SELECT id FROM bot_identities WHERE user_id=? AND platform=? AND id<>?',user.id,i.platform,id);
   if(old||i.user_id&&i.user_id!==user.id)throw fail('Привязка уже существует. Отключите её в профиле.',409);
   const pending=state(id).pending;

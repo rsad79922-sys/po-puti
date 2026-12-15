@@ -59,6 +59,8 @@ try{
  await link('telegram',101,p1);await link('vk',202,p1);
  assert.equal(query('SELECT count(*) n FROM users').n,initialUsers,'linking must not duplicate users');
  await link('telegram',303,driver);
+ await link('telegram',404,admin);assert.equal(query('SELECT count(*) n FROM users').n,initialUsers,'administrator links the existing account instead of creating a duplicate');
+ await hook('telegram',404,'/api/admin/bots/channel');assert.equal(query("SELECT enabled FROM bot_settings WHERE platform='telegram'").enabled,1,'chat input never opens administrative API operations');
  await subscribe('telegram',101,'Нефтекамск','Ижевск',true);
  await subscribe('vk',202,'Нефтекамск','Ижевск');
  await subscribe('telegram',101,'Нефтекамск','Уфа');
