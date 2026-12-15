@@ -92,6 +92,8 @@ try{
  const booking=query('SELECT * FROM requests WHERE ride_id=? AND user_id=?',ride.id,p1.user.id);assert.equal(booking.seats,2);
  const other=await api('/requests',p2.token,{rideId:ride.id,seats:2});
  // Concurrent accept requests across API and bot share one transaction/capacity constraint.
+ await hook('telegram',303,'requests:'+ride.id+':0');
+ assert.equal(JSON.parse(query("SELECT payload FROM bot_outbox WHERE json_extract(payload,'$.requestCardId')=? LIMIT 1",booking.id).payload).text,'','queued request cards resolve personal names at delivery time');
  await hook('telegram',303,'accept:'+booking.id);
  await api('/requests/'+other.id+'/accept',driver.token,{},409);
  const state=await api('/state',p1.token);assert.equal(state.rides.find(r=>r.id===ride.id).occupiedSeats,2);assert.equal(state.requests.find(q=>q.id===booking.id).seats,2);

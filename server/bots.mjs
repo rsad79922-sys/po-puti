@@ -155,7 +155,14 @@ export function createBots(life,{env=process.env,call,search,places,privacy,tran
  }
  function renderOutbox(out,i) {
   if(out.kind==='dialog'){
-   const body=JSON.parse(out.payload);if(!body.rideId)return body;
+   const body=JSON.parse(out.payload);
+   if(body.requestCardId){
+    const q=get('SELECT q.*,u.name,u.blocked_at FROM requests q JOIN users u ON u.id=q.user_id WHERE q.id=?',body.requestCardId);if(!q||q.blocked_at||privacy.isUnavailable(q.user_id))return null;
+    const r=trip(q.ride_id,i.user_id);if(r.driver_id!==i.user_id)return null;
+    const buttons=(body.buttons||[]).map(row=>row.filter(b=>q.status==='pending'&&!r.cancelled&&r.phase==='scheduled'||!/^accept:|^reject:/.test(b.cmd||''))).filter(row=>row.length);
+    return {text:q.name+' · '+q.seats+' мест · '+({pending:'ожидает решения',accepted:'подтверждена',rejected:'отклонена',cancelled:'отменена'}[q.status]||q.status)+'\n'+r.origin+' → '+r.destination,buttons};
+   }
+   if(!body.rideId)return body;
    const r=trip(body.rideId,i.user_id);let suffix=body.suffix||'';
    if(body.details)suffix+='\nПосадка: '+(r.pickup||r.origin)+'\nВысадка: '+(r.dropoff||r.destination)+'\n'+r.comment;
    if(body.requestId){const q=get('SELECT status,seats FROM requests WHERE id=? AND user_id=?',body.requestId,i.user_id||'');if(q)suffix+='\nВаша заявка: '+({pending:'ожидает решения',accepted:'подтверждена',rejected:'отклонена',cancelled:'отменена'}[q.status]||q.status)+' · '+q.seats+' мест';}

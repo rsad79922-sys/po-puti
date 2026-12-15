@@ -75,7 +75,7 @@ export function botConversations(c) {
    const u=actor(id),r=trip(rideId,u.id);if(r.driver_id!==u.id)throw fail('Это не ваша поездка',403);
    const items=all("SELECT q.*,u.name FROM requests q JOIN users u ON u.id=q.user_id WHERE q.ride_id=? AND q.status IN ('pending','accepted') AND q.expired_at IS NULL ORDER BY q.created LIMIT 6 OFFSET ?",rideId,offset);
    if(!items.length)send('Активных заявок нет.');
-   for(const q of items.slice(0,5)){const b=[];if(q.status==='pending'&&!r.cancelled&&r.phase==='scheduled')b.push([button('Принять','accept:'+q.id),button('Отклонить','reject:'+q.id)]);if(q.status==='accepted')b.push([button('Написать пассажиру','chat:'+q.id)]);b.push(buttonsApp('/trips'));send(`${q.name} · ${q.seats} мест · ${q.status==='accepted'?'подтверждена':'ожидает решения'}\n${r.origin} → ${r.destination}`,b);}
+   for(const q of items.slice(0,5)){const b=[];if(q.status==='pending'&&!r.cancelled&&r.phase==='scheduled')b.push([button('Принять','accept:'+q.id),button('Отклонить','reject:'+q.id)]);if(q.status==='accepted')b.push([button('Написать пассажиру','chat:'+q.id)]);b.push(buttonsApp('/trips'));send('',b,false,{requestCardId:q.id});}
    if(items.length>5)send('Другие заявки',[[button('Ещё','requests:'+rideId+':'+(offset+5))],[done]]);
   }
   function subPreview() {
