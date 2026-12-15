@@ -1,12 +1,13 @@
 // Public authorization-parameter validation only. No cookies, credentials, login,
 // permission grants, token receipt or API writes. Never print redirect URLs/bodies.
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 const appId=process.env.VK_APPLICATION_ID||process.argv[2]||'';
 if(!/^\d{1,20}$/.test(appId))throw Error('A public VK application ID is required');
 const hosts=new Set(['oauth.vk.com','oauth.vk.ru','id.vk.com','id.vk.ru','login.vk.com','login.vk.ru']);
 async function probe(scope){
- const first=new URL('https://oauth.vk.com/authorize');
- for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:'https://oauth.vk.com/blank.html',response_type:'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
+ const pkce=process.env.VK_SCOPE_PHASE==='pkce',first=new URL(pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
+ for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html',response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
+ if(pkce){const verifier=randomBytes(32).toString('base64url');first.searchParams.set('code_challenge',createHash('sha256').update(verifier).digest('base64url'));first.searchParams.set('code_challenge_method','S256');}
  if(scope!==null)first.searchParams.set('scope',scope);
  const summary={applicationId:appId,requestedScope:scope??'default'};let url=first;
  try{
@@ -35,6 +36,6 @@ async function probe(scope){
   return {...summary,error:'too_many_redirects'};
  }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
 }
-const scopes=process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
+const scopes=process.env.VK_SCOPE_PHASE==='pkce'?['wall']:process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
 const results=await Promise.all(scopes.map(probe));
 for(const result of results)console.log('VK_PUBLIC_OAUTH_PROBE',JSON.stringify(result));
