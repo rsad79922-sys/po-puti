@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {normalizeVkGroupId,readBotEnv,writeBotEnv} from './configure-bots.mjs';
-import {communityPublicationTransport} from '../server/community-publications-transport.mjs';
+import {communityPublicationTransport,validateVkPublicationToken} from '../server/community-publications-transport.mjs';
 import {enqueueCommunityRide,publicationRideId} from '../server/community-publications.mjs';
 import {lifecycle} from '../server/lifecycle.mjs';
 
@@ -34,12 +34,7 @@ export async function prepareCommunityPublicationCredentials(platform,input,{fet
  if(platform==='vk'){
   if(!wallToken)throw fail('vk_wall_user_token_required');
   const groupId=normalizeVkGroupId(input.vkGroupId);if(!groupId)throw fail('vk_publication_group_required');
-  let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
-  if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
-  const permissions=await inspect('account.getAppPermissions');if(!Number.isSafeInteger(permissions)||(permissions&8192)!==8192)throw fail('vk_wall_scope_required');
-  const response=await inspect('groups.getById',{group_id:groupId,fields:'can_post'}),groups=Array.isArray(response)?response:response?.groups||[],group=groups.find(g=>String(g.id)===groupId);
-  if(!group||!group.is_admin)throw fail('vk_community_admin_rights_required');
-  await inspect('wall.get',{owner_id:'-'+groupId,filter:'owner',count:1});
+  await validateVkPublicationToken(wallToken,groupId,{fetcher});
   return {platform,target:'-'+groupId,publicUrl:'https://vk.com/club'+groupId,values:{VK_WALL_TOKEN:wallToken,VK_PUBLICATION_GROUP_ID:groupId}};
  }
  throw fail('unknown_publication_platform');

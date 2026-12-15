@@ -76,7 +76,7 @@ export async function writeBotEnv(path,values,backupDir) {
  const stat=await lstat(path);if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&7))throw Error('Existing env must be a private regular file');
  const text=await readFile(path,'utf8'),origin=readBotEnv(text,'PUBLIC_ORIGIN');
  if(!origin.startsWith('https://')||new URL(origin).origin!==origin)throw Error('Existing PUBLIC_ORIGIN must be an HTTPS origin');
- for(const [name,value] of Object.entries(values))if(!/^(?:TELEGRAM_(?:BOT_TOKEN|BOT_USERNAME|WEBHOOK_SECRET|PUBLICATION_CHAT_ID)|VK_(?:BOT_TOKEN|GROUP_ID|CALLBACK_SECRET|CONFIRMATION_CODE|WALL_TOKEN|PUBLICATION_GROUP_ID))$/.test(name)||!/^[A-Za-z0-9:._+/=-]+$/.test(value))throw Error('Invalid bot configuration field');
+ for(const [name,value] of Object.entries(values))if(!/^(?:TELEGRAM_(?:BOT_TOKEN|BOT_USERNAME|WEBHOOK_SECRET|PUBLICATION_CHAT_ID)|VK_(?:BOT_TOKEN|GROUP_ID|CALLBACK_SECRET|CONFIRMATION_CODE|WALL_TOKEN|PUBLICATION_GROUP_ID|OAUTH_CLIENT_ID|OAUTH_VERIFY_RIDE_ID))$/.test(name)||!/^[A-Za-z0-9:._+/=-]+$/.test(value))throw Error('Invalid bot configuration field');
  await mkdir(backupDir,{recursive:true,mode:0o700});
  const saved=join(backupDir,'bots-env-before-'+randomUUID());await writeFile(saved,text,{flag:'wx',mode:0o600});
  const keys=new Set(Object.keys(values)),lines=text.split('\n').filter(line=>!keys.has(line.split('=')[0]));
