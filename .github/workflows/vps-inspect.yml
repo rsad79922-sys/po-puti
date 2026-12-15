@@ -69,7 +69,6 @@ jobs:
           set +x
           if [ -n "$YANDEX_RASP_API_KEY" ]; then node scripts/probe-timetables-live.mjs; fi
       - name: Inspect deployment prerequisites without changing the server
-        if: inputs.scope != 'vk'
         env:
           DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
           DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
@@ -90,14 +89,20 @@ jobs:
           key_file="$ssh_dir/key"
           hosts_file="$ssh_dir/known_hosts"
           port="${DEPLOY_PORT:-22}"
-          if [[ "$INSPECT_SCOPE" != telegram ]]; then
+          if [[ "$INSPECT_SCOPE" == vk ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-state.mjs
+          elif [[ "$INSPECT_SCOPE" != telegram ]]; then
             ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
               -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
               "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
           fi
-          ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
-            "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
+          if [[ "$INSPECT_SCOPE" != vk ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
+          fi
       - name: Save public deployment key for owner console recovery
         if: always() && inputs.scope != 'vk'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
