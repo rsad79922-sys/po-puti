@@ -14,7 +14,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: po-puti-production
+  group: po-puti-readonly-inspection
   cancel-in-progress: false
 jobs:
   inspect:
