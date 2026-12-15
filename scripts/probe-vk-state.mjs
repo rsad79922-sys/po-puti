@@ -6,6 +6,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
 
 const config=parseEnv(readFileSync(process.argv[2],'utf8'));
+try{const response=await fetch('https://id.vk.com/',{redirect:'manual',signal:AbortSignal.timeout(6000)});console.log('VK_ID_VPS_CONNECTIVITY',JSON.stringify({http:response.status}));await response.body?.cancel();}catch{console.log('VK_ID_VPS_CONNECTIVITY',JSON.stringify({networkUnavailable:true}));}
 async function vk(method,extra={}){
  const response=await fetch('https://api.vk.com/method/'+method,{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({v:'5.199',access_token:config.VK_BOT_TOKEN,group_id:config.VK_GROUP_ID,...extra}),redirect:'error',signal:AbortSignal.timeout(10000)});
  const data=await response.json();if(!response.ok||data.error)throw Error('provider');return data.response;
