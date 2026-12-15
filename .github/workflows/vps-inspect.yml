@@ -19,6 +19,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Check Telegram credentials and connectivity on the runner without changing callbacks
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
+        run: node scripts/probe-telegram.mjs
       - name: Check existing GitHub Timetables secret on the runner only
         env:
           YANDEX_RASP_API_KEY: ${{ secrets.YANDEX_RASP_API_KEY }}
@@ -60,6 +64,9 @@ jobs:
           ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
             "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
+          ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+            "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
       - name: Save public deployment key for owner console recovery
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
