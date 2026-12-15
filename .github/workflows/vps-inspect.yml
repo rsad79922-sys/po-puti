@@ -4,6 +4,13 @@ on:
     branches: [ops/reinstall-publication-20261114]
     paths: ['deploy/inspect-vps.sh', 'deploy/prepare-ssh.sh', 'deploy/ssh-host-fingerprint.txt', '.github/workflows/vps-inspect.yml']
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Read-only diagnostic scope
+        required: false
+        default: full
+        type: choice
+        options: [full, telegram]
 permissions:
   contents: read
 concurrency:
@@ -24,6 +31,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
         run: node scripts/probe-telegram.mjs
       - name: Check existing GitHub Timetables secret on the runner only
+        if: inputs.scope != 'telegram'
         env:
           YANDEX_RASP_API_KEY: ${{ secrets.YANDEX_RASP_API_KEY }}
         run: |
@@ -34,8 +42,10 @@ jobs:
             echo 'RASP_SECRET_NOT_AVAILABLE: no value requested or disclosed.'
           fi
       - name: Install runtime dependencies for isolated public-city probe
+        if: inputs.scope != 'telegram'
         run: npm ci --omit=dev --ignore-scripts
       - name: Check real Timetables catalog and public-city search without live user data
+        if: inputs.scope != 'telegram'
         env:
           YANDEX_RASP_API_KEY: ${{ secrets.YANDEX_RASP_API_KEY }}
         run: |
@@ -48,6 +58,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
           DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          INSPECT_SCOPE: ${{ inputs.scope }}
         run: |
           set -euo pipefail
           umask 077
@@ -61,9 +72,11 @@ jobs:
           key_file="$ssh_dir/key"
           hosts_file="$ssh_dir/known_hosts"
           port="${DEPLOY_PORT:-22}"
-          ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
-            "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
+          if [[ "$INSPECT_SCOPE" != telegram ]]; then
+            ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
+              "$DEPLOY_USER@$DEPLOY_HOST" 'if [ "$(id -u)" -eq 0 ]; then exec bash -s; else exec sudo -n bash -s; fi' < deploy/inspect-vps.sh
+          fi
           ssh -i "$key_file" -p "$port" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts_file" -o ConnectTimeout=12 \
             "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-telegram.mjs
