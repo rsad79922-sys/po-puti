@@ -13,15 +13,15 @@ const networkError=error=>({
 });
 try{
  const records=await lookup('api.telegram.org',{all:true});
- console.log('TELEGRAM_DNS',JSON.stringify({records}));
+ console.log('TELEGRAM_DNS',JSON.stringify({ipv4:records.filter(r=>r.family===4).length,ipv6:records.filter(r=>r.family===6).length}));
 }catch(error){console.log('TELEGRAM_DNS',JSON.stringify(networkError(error)))}
 try{
  const response=await fetch('https://dns.google/resolve?name=api.telegram.org&type=A',{redirect:'error',signal:AbortSignal.timeout(6000)});
  const data=await response.json();const addresses=(data.Answer||[]).filter(r=>r.type===1&&isIP(r.data)===4).map(r=>r.data);
- console.log('TELEGRAM_PUBLIC_DNS',JSON.stringify({http:response.status,addresses}));
+ console.log('TELEGRAM_PUBLIC_DNS',JSON.stringify({http:response.status,answerCount:addresses.length}));
  for(const address of addresses.slice(0,3)){
   const result=spawnSync('curl',['-4','--noproxy','*','--resolve','api.telegram.org:443:'+address,'--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
-  console.log('TELEGRAM_RESOLVED_HTTPS',JSON.stringify({address,exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
+  console.log('TELEGRAM_RESOLVED_HTTPS',JSON.stringify({exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
  }
 }catch(error){console.log('TELEGRAM_PUBLIC_DNS',JSON.stringify(networkError(error)))}
 try{
@@ -35,14 +35,6 @@ for(const tls of ['1.2','1.3']){
 {
  const result=spawnSync('curl',['-6','--noproxy','*','--connect-timeout','4','--max-time','6','--silent','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{encoding:'utf8',timeout:8000});
  console.log('TELEGRAM_IPV6_HTTPS',JSON.stringify({exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
-}
-if(process.argv[2]){
- for(const command of ['iptables','ip6tables']){
-  const result=spawnSync(command,['-S','OUTPUT'],{encoding:'utf8',timeout:5000});
-  // Only rule counts/policy and Telegram-specific rules; never export unrelated network configuration.
-  const rules=(result.stdout||'').trim().split('\n');
-  console.log('TELEGRAM_LOCAL_FIREWALL',JSON.stringify({family:command,exit:result.status,policy:rules.find(r=>r.startsWith('-P OUTPUT '))||null,rules:rules.filter(r=>r.includes('-A OUTPUT ')).length,telegramRules:rules.filter(r=>/149\.154\.|91\.108\./.test(r))}));
- }
 }
 if(!token)console.log('TELEGRAM_IDENTITY',JSON.stringify({tokenPresent:false}));
 else if(!/^\d+:[\w-]{25,}$/.test(token))console.log('TELEGRAM_IDENTITY',JSON.stringify({tokenPresent:true,formatValid:false,surroundingWhitespace:token!==token.trim()}));
