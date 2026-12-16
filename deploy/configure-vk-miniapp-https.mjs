@@ -52,7 +52,9 @@ async function main(){
   checked('openssl',['x509','-in',cert+'/fullchain.pem','-noout','-checkend','0'],'certificate_expired');
   await atomic(configuration(true));reload();
   const hs=await exists(hook);if(hs){if(!hs.isFile()||hs.isSymbolicLink()||await readFile(hook,'utf8')!==hookText)throw fail('renewal_hook_conflict');}else{await mkdir(dirname(hook),{recursive:true,mode:0o755});await writeFile(hook,hookText,{mode:0o750,flag:'wx'});}
-  const status=checked('curl',['--noproxy','*','--silent','--show-error','--connect-timeout','3','--max-time','10','--resolve',domain+':443:127.0.0.1','--output','/dev/null','--write-out','%{http_code}','https://'+domain+'/vk-miniapp/'],'local_https_validation_failed').trim();
+  let status='',tlsReady=false;
+  for(let n=0;n<10;n++){const probe=run('curl',['--noproxy','*','--silent','--show-error','--connect-timeout','2','--max-time','4','--resolve',domain+':443:127.0.0.1','--output','/dev/null','--write-out','%{http_code}','https://'+domain+'/vk-miniapp/'],6000);status=(probe.stdout||'').trim();if(probe.status===0&&/^[1-5][0-9]{2}$/.test(status)){tlsReady=true;break;}const reason=/subject.*name|alternative.*name|no alternative certificate/i.test(probe.stderr||'')?'hostname_mismatch':/issuer|certificate authority|certificate chain|unable to get local/i.test(probe.stderr||'')?'issuer_trust':probe.status===7?'connect_failed':'tls_or_connection';console.log('VK_MINIAPP_TLS_WAIT',JSON.stringify({attempt:n+1,exit:probe.status,reason}));await new Promise(r=>setTimeout(r,500));}
+  if(!tlsReady)throw fail('local_https_validation_failed');
   if(await health()!==before)throw fail('existing_application_changed');
   console.log('VK_MINIAPP_HTTPS_READY',JSON.stringify({domain,certificateVerified:true,miniappHttp:Number(status),pageReady:status==='200',existingApplicationsHealthy:true,backup}));
  }catch(e){if(modified){if(previous!==null)await atomic(previous);else await rm(site,{force:true});if(linked)await rm(link,{force:true});try{reload()}catch{}console.log('VK_MINIAPP_HTTPS_ROLLBACK',JSON.stringify({existingApplicationsHealthy:await health().then(()=>true,()=>false)}));}throw e;}
