@@ -3,6 +3,7 @@
 import {randomBytes,createHash} from 'node:crypto';
 const appId=process.env.VK_APPLICATION_ID||process.argv[2]||'';
 if(!/^\d{1,20}$/.test(appId))throw Error('A public VK application ID is required');
+if(process.env.VK_SCOPE_PHASE==='network'){await import('./probe-vk-miniapp-network.mjs');process.exit(0);}
 const hosts=new Set(['oauth.vk.com','oauth.vk.ru','id.vk.com','id.vk.ru','login.vk.com','login.vk.ru']);
 if(process.env.VK_SCOPE_PHASE==='guide'){
  const urls=process.env.VK_GUIDE_KIND==='capabilities'?['https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/work-with-user-info/scopes','https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/migration-from-dev-vk-com']:['https://id.vk.ru/business/go/docs/ru/vkid/latest/vk-id/connection/create-application','https://id.vk.ru/about/business/go/docs/ru/vkid/latest/vk-id/connection/create-application'];

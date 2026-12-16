@@ -10,7 +10,7 @@ async function endpoint(label,url){try{
  if(r.headers.has('location')){const u=new URL(r.headers.get('location'),url);result.redirectHost=u.hostname;result.redirectPath=u.pathname;}
  try{const j=JSON.parse(body);for(const k of ['ok','backend','version','release'])if(['string','boolean'].includes(typeof j[k]))result[k]=String(j[k]).slice(0,100)}catch{}
  console.log('VK_PUBLIC_ROUTING',JSON.stringify(result));
- }catch{console.log('VK_PUBLIC_ROUTING',JSON.stringify({label,error:'endpoint_unavailable'}));}}
+ }catch(e){const code=e?.cause?.code||e?.code;console.log('VK_PUBLIC_ROUTING',JSON.stringify({label,error:'endpoint_unavailable',errorCode:typeof code==='string'&&/^[A-Z0-9_]{1,60}$/.test(code)?code:e?.name==='TimeoutError'?'TIMEOUT':null}));}}
 function sshReachability(){return new Promise(resolve=>{
  const host=process.env.DEPLOY_HOST||'',port=Number(process.env.DEPLOY_PORT||22);if(!host||!Number.isInteger(port)||port<1||port>65535){resolve({configured:false});return}
  let done=false,connected=false;const finish=result=>{if(done)return;done=true;socket.destroy();resolve({configured:true,connected,...result})};
