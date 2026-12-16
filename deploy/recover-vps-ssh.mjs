@@ -68,7 +68,8 @@ async function main(){
   process.kill(pid,'SIGTERM');stoppedTemporary=true;
   for(let n=0;n<30&&listener();n++)await new Promise(r=>setTimeout(r,100));
   checked('systemctl',['start',service],'service_start_failed');
-  if(!active()||!listener())throw fail('persistent_listener_missing');
+  let ready=false;for(let n=0;n<60;n++){if(active()&&listener()){ready=true;break;}await new Promise(r=>setTimeout(r,100));}
+  if(!ready){const state=run('systemctl',['show',service,'-p','ActiveState','-p','SubState','-p','ExecMainStatus']).stdout||'';console.log('VPS_SSH_SERVICE_STATE',JSON.stringify({state:state.slice(0,400)}));throw fail('persistent_listener_missing');}
   if(await applicationHealth(port)!==beforeRelease)throw fail('application_release_changed');
   console.log('VPS_SSH_PERSISTENT_OK',JSON.stringify({port:2233,active:true,enabled:run('systemctl',['is-enabled','--quiet',service]).status===0,applicationHealthy:true}));
  }catch(e){

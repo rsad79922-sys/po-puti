@@ -24,7 +24,7 @@ on:
         required: false
         default: baseline
         type: choice
-        options: [baseline, additional, pkce, entry, registered-entry, guide, capabilities, network]
+        options: [baseline, additional, pkce, entry, registered-entry, guide, capabilities, bridge-guide, network]
       operation:
         description: Inspect only or enable VK bot features and retry rejected dialog replies
         required: false
@@ -73,9 +73,9 @@ jobs:
         env:
           VK_APPLICATION_ID: ${{ inputs.vk_application_id }}
           VK_SCOPE_PHASE: ${{ inputs.vk_scope_phase }}
-          VK_GUIDE_KIND: ${{ inputs.vk_scope_phase == 'capabilities' && 'capabilities' || '' }}
+          VK_GUIDE_KIND: ${{ inputs.vk_scope_phase == 'capabilities' && 'capabilities' || inputs.vk_scope_phase == 'bridge-guide' && 'bridge' || '' }}
         run: |
-          if [ "$VK_SCOPE_PHASE" = capabilities ]; then export VK_SCOPE_PHASE=guide; fi
+          if [ "$VK_SCOPE_PHASE" = capabilities ] || [ "$VK_SCOPE_PHASE" = bridge-guide ]; then export VK_SCOPE_PHASE=guide; fi
           node scripts/probe-vk-oauth.mjs
   inspect:
     if: inputs.operation != 'repair-vk-messaging' && inputs.scope != 'vk-oauth' && inputs.scope != 'vk-server-oauth'
