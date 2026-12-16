@@ -8,6 +8,7 @@ async function probe(scope,variant={}){
  const pkce=['pkce','entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
  for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html',response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
  if(pkce){const verifier=randomBytes(32).toString('base64url');first.searchParams.set('code_challenge',createHash('sha256').update(verifier).digest('base64url'));first.searchParams.set('code_challenge_method','S256');}
+ if(process.env.VK_SCOPE_PHASE==='entry'){first.searchParams.delete('display');first.searchParams.delete('v');}
  if(variant.sdk){first.searchParams.set('app_id',appId);first.searchParams.set('sdk_type','vkid');first.searchParams.set('v','2.6.1');first.searchParams.set('prompt','');}
  if(scope!==null)first.searchParams.set('scope',scope);
  const summary={applicationId:appId,requestedScope:scope??'default',...(variant.name?{variant:variant.name}:{})};let url=first;
@@ -36,6 +37,8 @@ async function probe(scope,variant={}){
      result.bootstrapKeys=[...new Set([...text.matchAll(/\b(?:window|globalThis)\.([A-Za-z_$][\w$]*)\s*=/g)].map(m=>m[1]))].slice(0,20);
      result.publicErrorMarkers=['invalid_client','invalid_scope','invalid_redirect_uri','invalid_request','redirect_uri_mismatch','Ошибка загрузки'].filter(s=>text.includes(s));
      result.mentionsOwnApp=text.includes(appId);
+     const init=text.match(/window\.init\s*=\s*(\{[\s\S]*?\});/);
+     if(init)try{const data=JSON.parse(init[1]);result.initKeys=Object.keys(data).slice(0,40);const errors=[];const walk=(v,path='',depth=0)=>{if(depth>6||!v||typeof v!=='object')return;for(const [k,value]of Object.entries(v)){const p=path?path+'.'+k:k;if(typeof value==='object')walk(value,p,depth+1);else if(/error|app_type|appType/.test(p)&&['string','number','boolean'].includes(typeof value))errors.push({field:p,value:String(value).replace(/[\r\n]/g,' ').replace(/vk[12]\.[A-Za-z0-9._-]+/g,'[redacted]').slice(0,300)});}};walk(data);result.initialErrors=errors.slice(0,20);}catch{result.initParseFailed=true;}
     }
    }
    return result;
