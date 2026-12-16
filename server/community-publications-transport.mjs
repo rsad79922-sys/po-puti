@@ -1,4 +1,10 @@
 const id=value=>/^\d+$/.test(String(value||''))&&Number(value)>0;
+// Only fixed categories may leave the provider boundary. Never return error_msg,
+// request_params, tokens, IP addresses or arbitrary provider response text.
+function authorizationReason(error){
+ const text=typeof error?.error_msg==='string'?error.error_msg.toLowerCase():'';
+ return [['ip_restricted',/ip address|ip.?restricted|ip.?адрес/],['expired',/expired|ист[её]к/],['missing_token',/no access_token|access_token.*not passed/],['revoked',/revoked|revoke/],['app_restricted',/application.*(?:disabled|blocked|unavailable)/],['invalid_session',/invalid session/],['invalid_token',/invalid access_token|invalid token/],['user_blocked',/user.*(?:blocked|deleted|banned)/]].find(([,pattern])=>pattern.test(text))?.[0]||null;
+}
 export function publicationConfiguration(env=process.env){
  let origin='';try{const u=new URL(env.PUBLIC_ORIGIN);if(u.protocol==='https:'&&u.origin===env.PUBLIC_ORIGIN)origin=u.origin;}catch{}
  const telegramTarget=String(env.TELEGRAM_PUBLICATION_CHAT_ID||'');
@@ -21,7 +27,7 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
   if(platform==='telegram'&&method==='editMessageText'&&data.error_code===400&&String(data.description).toLowerCase().includes('message is not modified'))return {ok:true,unchanged:true};
   const code=Number(platform==='telegram'?data.error_code||response.status:data.error?.error_code||response.status);
   if(platform==='vk'&&getVkToken&&code===5){try{await onVkAuthFailure?.(vkToken)}catch{}return {ok:false,code:'vk_authorization_required',retry:true,ambiguous:false,retryAfter:60};}
-  return {ok:false,code:Number.isInteger(code)?'api_'+code:'provider_rejected',retry:response.status>=500||[1,6,9,10,29,429].includes(code),throttle:platform==='telegram'?code===429:[6,9,29].includes(code),ambiguous:response.status>=500,retryAfter:Math.min(86400,Math.max(1,Number(data.parameters?.retry_after)||30))};
+  return {ok:false,code:Number.isInteger(code)?'api_'+code:'provider_rejected',...(platform==='vk'&&code===5?{authorizationReason:authorizationReason(data.error)}:{}),retry:response.status>=500||[1,6,9,10,29,429].includes(code),throttle:platform==='telegram'?code===429:[6,9,29].includes(code),ambiguous:response.status>=500,retryAfter:Math.min(86400,Math.max(1,Number(data.parameters?.retry_after)||30))};
  }
  function tgPayload(job,snapshot){return {chat_id:job.target,text:snapshot.text,reply_markup:{inline_keyboard:snapshot.buttons},link_preview_options:{is_disabled:true}};}
  async function create(job,snapshot){
@@ -54,7 +60,7 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
 export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId}={}){
  const transport=communityPublicationTransport({env:{VK_WALL_TOKEN:token},fetcher});
  const fail=code=>Object.assign(Error('VK authorization failed; credentials redacted'),{publicationCode:code});
- async function inspect(method,body={}){const r=await transport.inspect('vk',method,body);if(!r.ok)throw fail('vk_'+r.code);return r.value;}
+ async function inspect(method,body={}){let r;for(let attempt=0;attempt<3;attempt++){r=await transport.inspect('vk',method,body);if(r.ok)return r.value;if(r.code!=='api_6'||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,1000));}throw fail('vk_'+r.code+(r.authorizationReason?'_'+r.authorizationReason:''));}
  let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
  if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
  if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId)))throw fail('vk_application_identity_invalid');}

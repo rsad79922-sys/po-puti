@@ -12,7 +12,8 @@ try{
  const bridge=await fetch(app.base+'/vk-miniapp/bridge.js');assert.equal(bridge.status,200);assert.match(bridge.headers.get('content-type'),/javascript/);assert((await bridge.text()).length>1000);
  const first=await landing();assert.equal((await connect(first,{},'https://evil.test')).status,403);
  assert.equal((await connect({...first,nonce:'x'.repeat(43)})).status,409);
- app.setAdmin(false);assert.equal((await connect(first)).status,403);assert.equal(app.posts.size,0);app.setAdmin(true);
+ app.setAdmin(false);const noAdmin=await connect(first);assert.equal(noAdmin.status,403);assert.match(noAdmin.body.error,/не является администратором/);assert.equal(app.posts.size,0);app.setAdmin(true);
+ app.setAuthFailure(true);const rejected=await connect(await landing());assert.equal(rejected.status,403);assert.match(rejected.body.error,/ограничил действие/);assert.doesNotMatch(rejected.body.error,/администратор|192\.0\.2\.41/);assert.equal((await(await fetch(app.base+'/vk-miniapp/status')).json()).lastError,'vk_api_5_ip_restricted');assert.equal(app.posts.size,0);app.setAuthFailure(false);
  app.setApplicationId(999);assert.equal((await connect(await landing())).status,403);app.setApplicationId(54885524);
  const granted=await landing(),result=await connect(granted);assert.equal(result.status,200);assert.equal(result.body.authorizationSource,'miniapp');
  assert.equal((await connect(granted)).status,409,'one browser authorization cannot be submitted twice');

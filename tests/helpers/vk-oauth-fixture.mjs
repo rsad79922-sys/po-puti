@@ -11,7 +11,7 @@ import {roadFixture} from './road.mjs';
 export async function vkOAuthFixture(origin='https://app.example.test',{miniApp=false}={}){
  const dir=await mkdtemp(join(tmpdir(),'poputi-oauth-http-')),road=await roadFixture(),posts=new Map(),calls=[];
  const token='vk2.a.'+'fixture_access'.repeat(6),refresh='vk2.a.'+'fixture_refresh'.repeat(6),code='vk2.a.'+'fixture_code'.repeat(6);
- let challenge='',base='',child=null,output='',db=null,sequence=0,admin=true,applicationId=54885524;
+ let challenge='',base='',child=null,output='',db=null,sequence=0,admin=true,applicationId=54885524,authFailure=false;
  const provider=http.createServer(async(req,res)=>{
   const chunks=[];for await(const c of req)chunks.push(c);const body=Object.fromEntries(new URLSearchParams(Buffer.concat(chunks).toString()));const method=req.url.split('/').at(-1);calls.push({method,body});let response;
   if(req.url==='/oauth/token'){
@@ -19,6 +19,7 @@ export async function vkOAuthFixture(origin='https://app.example.test',{miniApp=
    res.setHeader('content-type','application/json');res.end(JSON.stringify({access_token:token,refresh_token:refresh,expires_in:3600,scope:'wall'}));return;
   }
   assert.equal(body.access_token,token);
+  if(method==='users.get'&&authFailure){res.setHeader('content-type','application/json');res.end(JSON.stringify({error:{error_code:5,error_msg:'User authorization failed: access_token was given to another IP address 192.0.2.41 '+token}}));return;}
   if(method==='users.get')response=[{id:1234}];
   else if(method==='apps.get')response={items:[{id:applicationId}]};
   else if(method==='account.getAppPermissions')response=8192;
@@ -40,7 +41,7 @@ export async function vkOAuthFixture(origin='https://app.example.test',{miniApp=
  async function wait(fn){const since=Date.now();while(!fn()){if(Date.now()-since>18000)throw Error('OAuth publication timeout: '+output);await new Promise(r=>setTimeout(r,30));}}
  try{
   await start();db=new DatabaseSync(join(dir,'po-puti.sqlite'));db.exec('PRAGMA busy_timeout=5000');
-  return {dir,origin,posts,calls,code,token,get base(){return base},get db(){return db},api,wait,setChallenge:value=>{challenge=value},setAdmin:value=>{admin=value},setApplicationId:value=>{applicationId=value},async restart(rideId){await stopChild();await start(rideId?{VK_OAUTH_VERIFY_RIDE_ID:rideId}:{})},
+  return {dir,origin,posts,calls,code,token,get base(){return base},get db(){return db},api,wait,setChallenge:value=>{challenge=value},setAdmin:value=>{admin=value},setAuthFailure:value=>{authFailure=value},setApplicationId:value=>{applicationId=value},async restart(rideId){await stopChild();await start(rideId?{VK_OAUTH_VERIFY_RIDE_ID:rideId}:{})},
    async createRide(actor){const day=new Date(Date.now()+4*86400000).toISOString().slice(0,10);return api('/rides',actor,{from:'Нефтекамск',to:'Ижевск',date:day,time:'09:00',seats:3,price:500,car:'Lada Vesta',departureAt:day+'T09:00:00+05:00',estimatedDurationMinutes:120})},
    async stop(){await stopChild();db?.close();provider.closeAllConnections();await new Promise(r=>provider.close(r));await road.stop();await rm(dir,{recursive:true,force:true})}};
  }catch(e){await stopChild();db?.close();provider.closeAllConnections();await new Promise(r=>provider.close(r));await road.stop();await rm(dir,{recursive:true,force:true});throw e;}
