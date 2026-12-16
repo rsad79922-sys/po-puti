@@ -68,6 +68,8 @@ const results=process.env.VK_SCOPE_PHASE==='server-code'?await Promise.all([
  probe('wall,offline',{name:'legacy-code-offline-registered',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
  probe('wall',{name:'legacy-code-registered-api-callback',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/oauth/callback'}),
  probe('wall',{name:'legacy-code-current-main-callback',host:'oauth.vk.com',redirect:'https://vputipoputka.ru/api/bots/vk/oauth/callback'})
+ ,probe('wall',{name:'legacy-code-blank-callback',host:'oauth.vk.com',redirect:'https://oauth.vk.com/blank.html'})
+ ,probe(null,{name:'legacy-code-default-blank-callback',host:'oauth.vk.com',redirect:'https://oauth.vk.com/blank.html'})
 ]):process.env.VK_SCOPE_PHASE==='registered-entry'?await Promise.all([
  probe('wall',{name:'registered-miniapp-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
  probe(null,{name:'registered-miniapp-default-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
