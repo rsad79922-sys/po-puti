@@ -41,7 +41,10 @@ export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
    clean();if(typeof id!=='string'||!/^[\w-]{43}$/.test(id)||!flows.has(id))throw fail('Обновите страницу подключения и повторите попытку',409);
    flows.delete(id);
    try{const state=await oauth.connectMiniApp(body.accessToken,{expires:body.expires});send(res,state);}
-   catch(e){const code=e?.oauthCode||'';const transient=/network|response|rate_limited|busy/.test(code);throw fail(transient?'ВК временно не отвечает. Обновите страницу и повторите попытку.':'ВК не подтвердил доступ администратора этого сообщества с правом публикации. Проверьте выбранный аккаунт.',transient?503:403);}
+   catch(e){const code=e?.oauthCode||'',transient=/network|response|rate_limited|busy|_api_(?:1|6|9|10|29|429)$/.test(code);
+    const message=transient?'ВК временно не отвечает. Повторите подключение позже.':code==='vk_community_admin_rights_required'?'Этот аккаунт не является администратором сообщества «По пути». Выберите аккаунт администратора.':code==='vk_wall_scope_required'?'ВК не предоставил право публикации на стене. При повторном подключении разрешите этот доступ.':code.endsWith('_expired')?'Срок разрешения ВК закончился. Повторите подключение.':code.endsWith('_ip_restricted')?'ВК ограничил действие выданного ключа текущим подключением. Автоматические публикации пока не подключены.':/^vk_api_5(?:_|$)/.test(code)?'ВК отклонил выданный ключ авторизации. Диагностика сохранена для проверки подключения.':'Не удалось подтвердить подключение ВК. Диагностика сохранена для проверки.';
+    throw fail(message,transient?503:403);
+   }
    return true;
   }
   throw fail('Метод не поддерживается',405);
