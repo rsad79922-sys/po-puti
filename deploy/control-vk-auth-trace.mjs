@@ -2,7 +2,7 @@
 // through a temporary Node preload and removes it automatically after one hour.
 import {readFile,writeFile,mkdir,lstat,rm} from 'node:fs/promises';
 import {parseEnv} from 'node:util';import {spawnSync} from 'node:child_process';
-const file='/etc/po-puti/vk-auth-trace.mjs',folder='/etc/systemd/system/po-puti.service.d',drop=folder+'/vk-auth-trace.conf',control='/var/lib/po-puti-bots-setup/vk-auth-trace-control.mjs',marker='# Temporary Po Puti VK auth observer\n';
+const file='/usr/local/lib/po-puti-vk-auth-trace.mjs',folder='/etc/systemd/system/po-puti.service.d',drop=folder+'/vk-auth-trace.conf',control='/var/lib/po-puti-bots-setup/vk-auth-trace-control.mjs',marker='# Temporary Po Puti VK auth observer\n';
 const fail=code=>Object.assign(Error('Trace control failed; private output redacted'),{code});
 const run=(c,a)=>spawnSync(c,a,{encoding:'utf8',timeout:30000,maxBuffer:1000000});
 function checked(c,a,code){const r=run(c,a);if(r.status!==0)throw fail(code);return r.stdout;}
@@ -26,12 +26,13 @@ async function main(){
  let installed=false;
  try{
   await mkdir(folder,{recursive:true,mode:0o755});await writeFile(file,source,{mode:0o644,flag:'wx'});
+  checked('runuser',['-u','poputi','--','/usr/bin/node','--check',file],'observer_not_readable');
   await writeFile(drop,marker+'[Service]\nEnvironment="NODE_OPTIONS=--import='+file+'"\nEnvironment="POPUTI_VK_AUTH_TRACE_UNTIL='+until+'"\n',{mode:0o644,flag:'wx'});installed=true;
   await writeFile(control,self,{mode:0o600});checked('systemctl',['daemon-reload'],'reload_failed');checked('systemctl',['restart','po-puti'],'restart_failed');await health(release);
   const pid=checked('systemctl',['show','po-puti','-p','MainPID','--value'],'process_inspection_failed').trim();if(!/^\d+$/.test(pid)||Number(pid)<2)throw fail('process_inspection_failed');
   const fields=(await readFile('/proc/'+pid+'/environ','utf8')).split('\0');if(!fields.includes('NODE_OPTIONS=--import='+file)||!fields.includes('POPUTI_VK_AUTH_TRACE_UNTIL='+until))throw fail('observer_not_loaded');
   checked('systemd-run',['--quiet','--collect','--unit=po-puti-vk-auth-trace-cleanup','--on-active=60m','--timer-property=AccuracySec=1s','/usr/bin/node',control,'cleanup'],'cleanup_schedule_failed');
   console.log('VK_AUTH_TRACE_READY',JSON.stringify({until:new Date(until).toISOString(),applicationHealthy:true,release,automaticCleanup:true}));
- }catch(e){if(installed){await rm(drop,{force:true});run('systemctl',['daemon-reload']);run('systemctl',['restart','po-puti']);}await rm(file,{force:true});throw e;}
+ }catch(e){const log=run('journalctl',['-u','po-puti','-n','60','--no-pager','-o','cat']).stdout||'';console.log('VK_AUTH_TRACE_STARTUP',JSON.stringify({moduleUnavailable:/ERR_MODULE_NOT_FOUND|EACCES|Cannot find module/.test(log),nodeOptionsInvalid:/not allowed in NODE_OPTIONS|bad option/.test(log)}));if(installed){await rm(drop,{force:true});run('systemctl',['daemon-reload']);run('systemctl',['restart','po-puti']);}await rm(file,{force:true});throw e;}
 }
 main().catch(e=>{console.error('VK_AUTH_TRACE_CONTROL_FAILED: '+(/^[a-z][a-z0-9_]{0,80}$/.test(e?.code||'')?e.code:'control_failed'));process.exitCode=1});
