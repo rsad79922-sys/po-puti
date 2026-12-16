@@ -19,8 +19,8 @@ if(process.env.VK_SCOPE_PHASE==='guide'){
  process.exit(0);
 }
 async function probe(scope,variant={}){
- const pkce=['pkce','entry','registered-entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
- for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:variant.redirect||(pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html'),response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
+ const serverCode=process.env.VK_SCOPE_PHASE==='server-code',pkce=['pkce','entry','registered-entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
+ for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:variant.redirect||(pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':serverCode?'https://api.vputipoputka.ru/vk-miniapp/':'https://oauth.vk.com/blank.html'),response_type:pkce||serverCode?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
  if(pkce){const verifier=randomBytes(32).toString('base64url');first.searchParams.set('code_challenge',createHash('sha256').update(verifier).digest('base64url'));first.searchParams.set('code_challenge_method','S256');}
  if(['entry','registered-entry'].includes(process.env.VK_SCOPE_PHASE)){first.searchParams.delete('display');first.searchParams.delete('v');}
  if(variant.sdk){first.searchParams.set('app_id',appId);first.searchParams.set('sdk_type','vkid');first.searchParams.set('v','2.6.1');first.searchParams.set('prompt','');}
@@ -46,7 +46,7 @@ async function probe(scope,variant={}){
    }catch{
     const title=text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
     result.html=true;result.title=title?.replace(/\s+/g,' ').trim().slice(0,120)||null;
-    if(pkce){
+    if(pkce||serverCode){
      result.scriptUrls=[...text.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].slice(0,12).map(m=>{try{const u=new URL(m[1],url);return u.protocol==='https:'?u.origin+u.pathname:null}catch{return null}}).filter(Boolean);
      result.bootstrapKeys=[...new Set([...text.matchAll(/\b(?:window|globalThis)\.([A-Za-z_$][\w$]*)\s*=/g)].map(m=>m[1]))].slice(0,20);
      result.publicErrorMarkers=['invalid_client','invalid_scope','invalid_redirect_uri','invalid_request','redirect_uri_mismatch','Ошибка загрузки'].filter(s=>text.includes(s));
@@ -62,7 +62,13 @@ async function probe(scope,variant={}){
  }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
 }
 const scopes=process.env.VK_SCOPE_PHASE==='pkce'?['wall']:process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
-const results=process.env.VK_SCOPE_PHASE==='registered-entry'?await Promise.all([
+const results=process.env.VK_SCOPE_PHASE==='server-code'?await Promise.all([
+ probe('wall',{name:'legacy-code-registered-miniapp',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
+ probe(null,{name:'legacy-code-default-registered',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
+ probe('wall,offline',{name:'legacy-code-offline-registered',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
+ probe('wall',{name:'legacy-code-registered-api-callback',host:'oauth.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/oauth/callback'}),
+ probe('wall',{name:'legacy-code-current-main-callback',host:'oauth.vk.com',redirect:'https://vputipoputka.ru/api/bots/vk/oauth/callback'})
+]):process.env.VK_SCOPE_PHASE==='registered-entry'?await Promise.all([
  probe('wall',{name:'registered-miniapp-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
  probe(null,{name:'registered-miniapp-default-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
  probe('wall',{name:'registered-miniapp-sdk-ru',host:'id.vk.ru',redirect:'https://api.vputipoputka.ru/vk-miniapp/',sdk:true}),

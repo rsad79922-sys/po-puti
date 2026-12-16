@@ -24,7 +24,7 @@ on:
         required: false
         default: baseline
         type: choice
-        options: [baseline, additional, pkce, entry, registered-entry, guide, capabilities, bridge-guide, network]
+        options: [baseline, additional, pkce, entry, registered-entry, guide, capabilities, bridge-guide, network, server-code]
       operation:
         description: Inspect only or enable VK bot features and retry rejected dialog replies
         required: false
