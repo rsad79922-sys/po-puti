@@ -76,6 +76,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/publication-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           if [ -z "$DEPLOY_PORT" ]; then DEPLOY_PORT=22; fi
           [[ "$DEPLOY_PORT" =~ ^[0-9]{1,5}$ ]] || exit 2
           release_script=deploy/release-on-vps.sh
@@ -109,6 +110,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/timetables-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           port="${DEPLOY_PORT:-22}"
           [[ "$port" =~ ^[0-9]{1,5}$ ]] || exit 2
           remote_command='sudo -n node /opt/po-puti/deploy/install-rasp-settings.mjs'

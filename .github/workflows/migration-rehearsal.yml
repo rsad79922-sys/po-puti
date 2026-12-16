@@ -35,6 +35,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/rehearsal-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
           { printf 'set -- %s\n' "$CANDIDATE_SHA"; cat deploy/validate-lifecycle-copy.sh; } > "$ssh_dir/rehearse.sh"
           ssh -i "$ssh_dir/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes \

@@ -52,6 +52,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/free-router-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]
           ssh_options=(-i "$ssh_dir/key" -p "${DEPLOY_PORT:-22}" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
           transfer_dir=$(ssh "${ssh_options[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'umask 077; mktemp -d /var/tmp/po-puti-router-maps-XXXXXXXX')

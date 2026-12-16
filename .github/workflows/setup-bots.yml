@@ -50,6 +50,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/bots-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           test "$DEPLOY_USER" = root
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
           node --input-type=module - "$ssh_dir/input.json" <<'JS'

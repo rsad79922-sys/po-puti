@@ -35,6 +35,7 @@ jobs:
           ssh_dir="$RUNNER_TEMP/firebase-ssh"
           trap 'rm -rf "$ssh_dir"' EXIT
           bash deploy/prepare-ssh.sh "$ssh_dir"
+          export DEPLOY_PORT="$(cat "$ssh_dir/port")"
           node --input-type=module - "$ssh_dir/input.json" <<'JS'
           import {writeFileSync} from 'node:fs';
           try {

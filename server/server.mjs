@@ -30,6 +30,7 @@ import {createBots} from './bots.mjs';
 import {migrateCommunityPublications} from './community-publications-schema.mjs';
 import {createCommunityPublications} from './community-publications.mjs';
 import {communityPublicationTransport} from './community-publications-transport.mjs';
+import {createVkMiniApp} from './vk-miniapp.mjs';
 import {createVkPublicationOAuth} from './vk-publication-oauth.mjs';
 import {migrateEmail,createEmailAuth,normalizeEmail,smtpMailer} from './email-auth.mjs';
 
@@ -281,6 +282,7 @@ const vkPublicationOAuth=await createVkPublicationOAuth(life,{dataDir:DATA,onCon
  const rideId=process.env.VK_OAUTH_VERIFY_RIDE_ID;if(rideId&&q('SELECT id FROM rides WHERE id=?',rideId)&&q("SELECT enabled FROM community_publication_settings WHERE platform='vk'")?.enabled)communityPublications.enqueue(rideId,{platforms:['vk']});
 }});
 const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:token=>vkPublicationOAuth.invalidate(token)})});
+const vkMiniApp=createVkMiniApp({oauth:vkPublicationOAuth});
 communityPublications.start();
 vkPublicationOAuth.start();
 const bots=createBots(life,{privacy,communityPublications,search:searchPrivate,places:query=>roadRouter.places(query,{cityOnly:true}),call:async(user,path,method,data,source)=>{
@@ -515,6 +517,7 @@ const server=http.createServer(async(req,res)=>{
  }
   if(req.method==='OPTIONS'){res.writeHead(origin&&!originAllowed?403:204);res.end();return;}
   if(origin&&!originAllowed&&reqUrl.pathname.startsWith('/api/'))throw jsonError('Origin не разрешён',403);
+  if(await vkMiniApp.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-miniapp:'+clientIp(req))}))return;
   if(vkPublicationOAuth.matches(reqUrl.pathname)&&await vkPublicationOAuth.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-oauth:'+clientIp(req))}))return;
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
   if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};const output=await handleApi(req,res,reqUrl.pathname,data);if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}
