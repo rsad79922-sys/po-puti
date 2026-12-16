@@ -1,6 +1,6 @@
 // Existing service, code and credentials stay in place. Adds a bounded observer
 // through a temporary Node preload and removes it automatically after one hour.
-import {readFile,writeFile,mkdir,lstat,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,lstat,rm,chmod} from 'node:fs/promises';
 import {parseEnv} from 'node:util';import {spawnSync} from 'node:child_process';
 const file='/usr/local/lib/po-puti-vk-auth-trace.mjs',folder='/etc/systemd/system/po-puti.service.d',drop=folder+'/vk-auth-trace.conf',control='/var/lib/po-puti-bots-setup/vk-auth-trace-control.mjs',marker='# Temporary Po Puti VK auth observer\n';
 const fail=code=>Object.assign(Error('Trace control failed; private output redacted'),{code});
@@ -25,7 +25,7 @@ async function main(){
  const source=await readFile(new URL('./vk-auth-trace.mjs',import.meta.url),'utf8'),self=await readFile(new URL(import.meta.url),'utf8'),until=Date.now()+3600000;
  let installed=false;
  try{
-  await mkdir(folder,{recursive:true,mode:0o755});await writeFile(file,source,{mode:0o644,flag:'wx'});
+  await mkdir(folder,{recursive:true,mode:0o755});await writeFile(file,source,{mode:0o644,flag:'wx'});await chmod(file,0o644);
   checked('runuser',['-u','poputi','--','/usr/bin/node','--check',file],'observer_not_readable');
   await writeFile(drop,marker+'[Service]\nEnvironment="NODE_OPTIONS=--import='+file+'"\nEnvironment="POPUTI_VK_AUTH_TRACE_UNTIL='+until+'"\n',{mode:0o644,flag:'wx'});installed=true;
   await writeFile(control,self,{mode:0o600});checked('systemctl',['daemon-reload'],'reload_failed');checked('systemctl',['restart','po-puti'],'restart_failed');await health(release);
