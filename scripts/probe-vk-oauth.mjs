@@ -17,10 +17,10 @@ if(process.env.VK_SCOPE_PHASE==='guide'){
  process.exit(0);
 }
 async function probe(scope,variant={}){
- const pkce=['pkce','entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
- for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html',response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
+ const pkce=['pkce','entry','registered-entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
+ for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:variant.redirect||(pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html'),response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
  if(pkce){const verifier=randomBytes(32).toString('base64url');first.searchParams.set('code_challenge',createHash('sha256').update(verifier).digest('base64url'));first.searchParams.set('code_challenge_method','S256');}
- if(process.env.VK_SCOPE_PHASE==='entry'){first.searchParams.delete('display');first.searchParams.delete('v');}
+ if(['entry','registered-entry'].includes(process.env.VK_SCOPE_PHASE)){first.searchParams.delete('display');first.searchParams.delete('v');}
  if(variant.sdk){first.searchParams.set('app_id',appId);first.searchParams.set('sdk_type','vkid');first.searchParams.set('v','2.6.1');first.searchParams.set('prompt','');}
  if(scope!==null)first.searchParams.set('scope',scope);
  const summary={applicationId:appId,requestedScope:scope??'default',...(variant.name?{variant:variant.name}:{})};let url=first;
@@ -60,7 +60,13 @@ async function probe(scope,variant={}){
  }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
 }
 const scopes=process.env.VK_SCOPE_PHASE==='pkce'?['wall']:process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
-const results=process.env.VK_SCOPE_PHASE==='entry'?await Promise.all([
+const results=process.env.VK_SCOPE_PHASE==='registered-entry'?await Promise.all([
+ probe('wall',{name:'registered-miniapp-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
+ probe(null,{name:'registered-miniapp-default-com',host:'id.vk.com',redirect:'https://api.vputipoputka.ru/vk-miniapp/'}),
+ probe('wall',{name:'registered-miniapp-sdk-ru',host:'id.vk.ru',redirect:'https://api.vputipoputka.ru/vk-miniapp/',sdk:true}),
+ probe('wall',{name:'main-miniapp-control',host:'id.vk.com',redirect:'https://vputipoputka.ru/vk-miniapp/'}),
+ probe('wall',{name:'current-callback-control',host:'id.vk.com'})
+]):process.env.VK_SCOPE_PHASE==='entry'?await Promise.all([
  probe('wall',{name:'current-com',host:'id.vk.com'}),probe('wall',{name:'current-ru',host:'id.vk.ru'}),
  probe('wall',{name:'sdk-com',host:'id.vk.com',sdk:true}),probe('wall',{name:'sdk-ru',host:'id.vk.ru',sdk:true}),
  probe(null,{name:'sdk-default-ru',host:'id.vk.ru',sdk:true}),probe('vkid.personal_info wall',{name:'sdk-personal-wall-ru',host:'id.vk.ru',sdk:true})
