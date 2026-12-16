@@ -10,8 +10,8 @@ if(process.env.VK_SCOPE_PHASE==='guide'){
   const response=await fetch(address,{redirect:'manual',signal:AbortSignal.timeout(15000)});if(response.status>=300&&response.status<400){const next=new URL(response.headers.get('location')||'',address);console.log('VK_PUBLIC_CONNECTION_GUIDE',JSON.stringify({address,http:response.status,redirectHost:next.hostname,redirectPath:next.pathname}));continue;}
   const html=await response.text();if(html.length>3000000)throw Error('guide_too_large');
   const plain=html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,'').replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi,'').replace(/<\/(?:p|li|div|h[1-6])>/gi,'\n').replace(/<[^>]+>/g,' ').replace(/&nbsp;/g,' ').replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/[ \t]+/g,' ');
-  const relevant=plain.split('\n').map(s=>s.trim()).filter(s=>/домен|redirect|сайт|платформ|приложени|настрой|кабинет|адрес|web/i.test(s)).slice(0,40).join('\n').slice(0,9000);
-  const links=[...html.matchAll(/href=["']([^"']+)["']/g)].map(m=>{try{const u=new URL(m[1],address);return ['id.vk.ru','id.vk.com'].includes(u.hostname)&&/accounts|app|connection|settings/i.test(u.pathname)?u.origin+u.pathname:null}catch{return null}}).filter(Boolean);
+  const relevant=plain.split('\n').map(s=>s.trim()).filter(s=>/домен|redirect|сайт|платформ|приложени|настрой|кабинет|адрес|web/i.test(s)).slice(-45).join('\n').slice(0,12000);
+  const links=[...html.matchAll(/href=["']([^"']+)["']/g)].map(m=>{try{const u=new URL(m[1],address);return ['id.vk.ru','id.vk.com'].includes(u.hostname)&&!u.pathname.includes('/docs/')&&/(?:accounts|settings|^\/(?:about\/)?business\/go\/?$)/i.test(u.pathname)?u.origin+u.pathname:null}catch{return null}}).filter(Boolean);
   console.log('VK_PUBLIC_CONNECTION_GUIDE',JSON.stringify({address,http:response.status,title:html.match(/<title[^>]*>([^<]*)/i)?.[1]||null,relevant,links:[...new Set(links)].slice(0,15)}));
  }catch{console.log('VK_PUBLIC_CONNECTION_GUIDE',JSON.stringify({address,error:'public_guide_unavailable'}));}
  process.exit(0);
