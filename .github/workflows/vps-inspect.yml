@@ -30,7 +30,7 @@ on:
         required: false
         default: inspect
         type: choice
-        options: [inspect, repair-vk-messaging, backup-vps, persist-ssh]
+        options: [inspect, repair-vk-messaging, backup-vps, persist-ssh, miniapp-https]
 permissions:
   contents: read
 concurrency:
@@ -238,7 +238,7 @@ jobs:
           ssh "${options[@]}" -p "${DEPLOY_PORT:-22}" "$host" "node '$stage/deploy/repair-vk-messaging.mjs'"
 
   host-maintenance:
-    if: (github.ref == 'refs/heads/ops/community-target-discovery' || github.ref == 'refs/heads/main') && (inputs.operation == 'backup-vps' || inputs.operation == 'persist-ssh')
+    if: (github.ref == 'refs/heads/ops/community-target-discovery' || github.ref == 'refs/heads/main') && (inputs.operation == 'backup-vps' || inputs.operation == 'persist-ssh' || inputs.operation == 'miniapp-https')
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 5
@@ -260,11 +260,16 @@ jobs:
           bash deploy/prepare-ssh.sh "$ssh_dir"
           test "$DEPLOY_USER" = root
           [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
-          case "$RECOVERY_OPERATION" in backup-vps) mode=backup ;; persist-ssh) mode=persist-ssh ;; *) exit 2 ;; esac
+          case "$RECOVERY_OPERATION" in backup-vps) mode=backup ;; persist-ssh) mode=persist-ssh ;; miniapp-https) mode=miniapp-https ;; *) exit 2 ;; esac
           stage="/var/lib/po-puti-bots-setup/access-recovery-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
           host="$DEPLOY_USER@$DEPLOY_HOST"
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" "install -d -m 0700 '$stage'"
-          scp "${options[@]}" -P "$DEPLOY_PORT" deploy/recover-vps-ssh.mjs "$host:$stage/recover-vps-ssh.mjs"
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" "node '$stage/recover-vps-ssh.mjs' '$mode'"
+          scp "${options[@]}" -P "$DEPLOY_PORT" deploy/recover-vps-ssh.mjs deploy/configure-vk-miniapp-https.mjs "$host:$stage/"
+          if [ "$mode" = miniapp-https ]; then
+            ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" "node '$stage/recover-vps-ssh.mjs' backup"
+            ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" "node '$stage/configure-vk-miniapp-https.mjs'"
+          else
+            ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" "node '$stage/recover-vps-ssh.mjs' '$mode'"
+          fi
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$host" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-server-oauth.mjs
