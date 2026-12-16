@@ -1,6 +1,6 @@
 // Read-only live VK ID and actual community-post inspection. Never export the
 // credential bundle, state/verifier files, VK user IDs or post text.
-import {readFileSync,lstatSync,existsSync} from 'node:fs';
+import {readFileSync,lstatSync,existsSync,statfsSync} from 'node:fs';
 import {parseEnv} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
 import {join} from 'node:path';
@@ -8,6 +8,8 @@ import {spawnSync} from 'node:child_process';
 const env=parseEnv(readFileSync(process.argv[2],'utf8')),dataDir=env.DATA_DIR||'/var/lib/po-puti',base='http://127.0.0.1:'+(env.PORT||8080);
 const db=new DatabaseSync(join(dataDir,'po-puti.sqlite'),{readOnly:true});
 try{
+ const memory=readFileSync('/proc/meminfo','utf8'),disk=statfsSync('/var'),port=spawnSync('ss',['-H','-ltn','( sport = :40000 )'],{encoding:'utf8',timeout:3000});
+ console.log('VPS_NETWORK_CAPACITY',JSON.stringify({arch:process.arch,availableMemoryMiB:Math.floor(Number(memory.match(/^MemAvailable:\s+(\d+)/m)?.[1]||0)/1024),availableDiskMiB:Math.floor(disk.bavail*disk.bsize/1048576),warpClientPresent:existsSync('/usr/bin/warp-cli'),localProxyPortBusy:!!port.stdout?.trim()}));
  const health=await(await fetch(base+'/api/health',{signal:AbortSignal.timeout(5000)})).json();console.log('VK_SERVER_APPLICATION_HEALTH',JSON.stringify({ok:health.ok===true,release:/^[a-f0-9]{40}$/.test(health.release||'')?health.release:null}));
  const r=await fetch(base+'/api/bots/vk/oauth/status',{signal:AbortSignal.timeout(5000)}),status=await r.json();
  console.log('VK_SERVER_OAUTH_STATUS',JSON.stringify({configured:r.ok&&status.configured===true,connected:r.ok&&status.connected===true,authorizationSource:['miniapp','vkid'].includes(status.authorizationSource)?status.authorizationSource:null,expiresAt:Number.isSafeInteger(status.expiresAt)?status.expiresAt:null,publishingEnabled:status.publishingEnabled===true,lastError:/^[a-z][a-z0-9_]{0,80}$/.test(status.lastError||'')?status.lastError:null}));
