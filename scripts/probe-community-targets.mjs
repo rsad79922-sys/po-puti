@@ -24,6 +24,7 @@ const publicTargets=[];let privateCommunityCandidates=0;
 for(const chat of chats.values()){
  if(!chat.username){privateCommunityCandidates++;continue}
  const member=await call('getChatMember',{chat_id:chat.id,user_id:identity.result.id});
- publicTargets.push({url:'https://t.me/'+chat.username,type:chat.type,role:member.ok?member.result.status:null,canPost:member.ok&&member.result.can_post_messages===true,canEdit:member.ok&&member.result.can_edit_messages===true});
+ const administrator=member.ok&&['creator','administrator'].includes(member.result.status),channel=chat.type==='channel';
+ publicTargets.push({url:'https://t.me/'+chat.username,type:chat.type,role:member.ok?member.result.status:null,canPublish:administrator&&(!channel||member.result.status==='creator'||member.result.can_post_messages===true),canEditOwnMessages:administrator&&(!channel||member.result.status==='creator'||member.result.can_edit_messages===true),channelPermissions:channel&&member.ok?{post:member.result.can_post_messages===true,edit:member.result.can_edit_messages===true}:null});
 }
 console.log('COMMUNITY_TELEGRAM_DISCOVERY',JSON.stringify({webhookConfigured:false,updatesReadOk:true,publicTargets,privateCommunityCandidates,limitedToUnacknowledgedRecentUpdates:true}));

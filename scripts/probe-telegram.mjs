@@ -42,6 +42,15 @@ for(const tls of ['1.2','1.3']){
  console.log('TELEGRAM_IPV4_TLS',JSON.stringify({tls,exit:result.status,http:/^\d{3}$/.test(result.stdout||'')?Number(result.stdout):null}));
 }
 if(process.argv[2]){
+ // Check only already configured routes. URLs/credentials/addresses stay local;
+ // the probe sends no bot token and retains normal TLS certificate validation.
+ let proxySources=[process.env,config];
+ for(const path of ['/etc/environment','/etc/po-puti/routing.env'])try{proxySources.push(parseEnv(readFileSync(path,'utf8')))}catch{}
+ try{const p=spawnSync('systemctl',['show','po-puti','-p','MainPID','--value'],{encoding:'utf8',timeout:3000}).stdout.trim();if(/^\d+$/.test(p)&&Number(p)>1)proxySources.push(Object.fromEntries(readFileSync('/proc/'+p+'/environ','utf8').split('\0').filter(s=>s.includes('=')).map(s=>{const i=s.indexOf('=');return[s.slice(0,i),s.slice(i+1)]})));}catch{}
+ const proxy=proxySources.map(s=>s.HTTPS_PROXY||s.https_proxy||s.ALL_PROXY||s.all_proxy).find(Boolean);
+ const ipv6=spawnSync('ip',['-j','-6','address','show','scope','global'],{encoding:'utf8',timeout:3000});let hasGlobalIpv6=null;try{hasGlobalIpv6=JSON.parse(ipv6.stdout||'[]').some(i=>(i.addr_info||[]).some(a=>a.scope==='global'))}catch{}
+ console.log('TELEGRAM_EXISTING_NETWORK_PATHS',JSON.stringify({configuredProxyPresent:!!proxy,globalIpv6AddressPresent:hasGlobalIpv6}));
+ if(proxy){const p=spawnSync('curl',['--silent','--show-error','--connect-timeout','4','--max-time','7','--output','/dev/null','--write-out','%{http_code}','https://api.telegram.org/'],{env:{...process.env,HTTPS_PROXY:proxy,https_proxy:proxy,NO_PROXY:'localhost,127.0.0.1,::1',no_proxy:'localhost,127.0.0.1,::1'},encoding:'utf8',timeout:9000});console.log('TELEGRAM_EXISTING_PROXY_HTTPS',JSON.stringify({exit:p.status,http:/^\d{3}$/.test(p.stdout||'')?Number(p.stdout):null}));}
  // Inspect locally; raw rules never leave the VPS. Export only a coarse diagnostic flag.
  const result=spawnSync('iptables',['-S','OUTPUT'],{encoding:'utf8',timeout:5000});
  const rules=result.stdout||'';
