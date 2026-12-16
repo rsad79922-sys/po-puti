@@ -51,12 +51,13 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
  }
  return {create,edit,verify,reconcile,inspect:request};
 }
-export async function validateVkPublicationToken(token,groupId,{fetcher=fetch}={}){
+export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId}={}){
  const transport=communityPublicationTransport({env:{VK_WALL_TOKEN:token},fetcher});
  const fail=code=>Object.assign(Error('VK authorization failed; credentials redacted'),{publicationCode:code});
  async function inspect(method,body={}){const r=await transport.inspect('vk',method,body);if(!r.ok)throw fail('vk_'+r.code);return r.value;}
  let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
  if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
+ if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId)))throw fail('vk_application_identity_invalid');}
  const permissions=await inspect('account.getAppPermissions');if(!Number.isSafeInteger(permissions)||(permissions&8192)!==8192)throw fail('vk_wall_scope_required');
  const response=await inspect('groups.getById',{group_id:groupId,fields:'can_post'}),groups=Array.isArray(response)?response:response?.groups||[];
  if(!groups.some(g=>String(g.id)===groupId&&g.is_admin))throw fail('vk_community_admin_rights_required');

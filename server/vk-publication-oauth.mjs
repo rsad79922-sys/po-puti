@@ -30,11 +30,11 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
  let origin='';try{const u=new URL(env.PUBLIC_ORIGIN);if(u.protocol==='https:'&&u.origin===env.PUBLIC_ORIGIN)origin=u.origin;}catch{}
  const clientId=env.VK_OAUTH_CLIENT_ID||'',groupId=String(env.VK_PUBLICATION_GROUP_ID||env.VK_GROUP_ID||''),configured=!!(origin&&/^\d{1,20}$/.test(clientId)&&/^\d{1,15}$/.test(groupId)&&Number(groupId)>0);
  const dir=join(dataDir,'vk-publication-oauth'),credentialFile=join(dir,'credentials.env');
- let current=null,refreshFlight=null,activationFlight=null,credentialFlight=Promise.resolve(),timer=null,stopped=false,nextRefresh=0,lastError='',invalidated=false,storeReady=configured;
+ let current=null,refreshFlight=null,activationFlight=null,credentialFlight=Promise.resolve(),timer=null,stopped=false,nextRefresh=0,lastError='',invalidated=false,storeReady=configured,miniBusy=false;
  if(configured)try{
   await mkdir(dir,{recursive:true,mode:0o700});const s=await lstat(dir);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077))throw authError('vk_oauth_storage_permissions');
   const raw=await privateRead(credentialFile);
-  if(raw){try{const value=JSON.parse(Buffer.from(parseEnv(raw).VK_PUBLICATION_CREDENTIALS_BASE64||'','base64').toString());if(value.clientId===clientId&&value.groupId===groupId&&opaque(value.accessToken)&&opaque(value.refreshToken)&&device(value.deviceId)&&Number.isSafeInteger(value.expiresAt)){current=value;invalidated=!!value.invalidated;}else lastError='vk_oauth_saved_credentials_invalid';}catch{lastError='vk_oauth_saved_credentials_invalid';}}
+  if(raw){try{const value=JSON.parse(Buffer.from(parseEnv(raw).VK_PUBLICATION_CREDENTIALS_BASE64||'','base64').toString());const mini=value.kind==='miniapp',expiry=mini?value.expiresAt===null||Number.isSafeInteger(value.expiresAt)&&value.expiresAt>0:Number.isSafeInteger(value.expiresAt);if(value.clientId===clientId&&value.groupId===groupId&&opaque(value.accessToken)&&expiry&&(mini||opaque(value.refreshToken)&&device(value.deviceId))){current=value;invalidated=!!value.invalidated;}else lastError='vk_oauth_saved_credentials_invalid';}catch{lastError='vk_oauth_saved_credentials_invalid';}}
   life.run("INSERT OR IGNORE INTO background_state(name) VALUES('vk_publication_oauth')");
  }catch(e){storeReady=false;lastError=safeCode(e);try{life.run("INSERT OR IGNORE INTO background_state(name) VALUES('vk_publication_oauth')");life.run("UPDATE background_state SET last_error=? WHERE name='vk_publication_oauth'",lastError);}catch{}}
  const clock=life.clock;
@@ -67,10 +67,24 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
  }
  async function accessToken(){
   if(!storeReady||!current)throw authError('vk_oauth_reauthorization_required');
+  if(current.kind==='miniapp'){if(invalidated||current.expiresAt!==null&&current.expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');return current.accessToken;}
   if((invalidated||current.expiresAt-clock()<300000)&&clock()>=nextRefresh)try{await refresh()}catch{}
   if(invalidated||current.expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');return current.accessToken;
  }
- function summary(){return {configured:configured&&storeReady,connected:storeReady&&!!current&&current.expiresAt>clock()&&!invalidated&&lastError!=='vk_oauth_reauthorization_required',expiresAt:current?.expiresAt||null,lastError,callbackUri:configured?origin+VK_OAUTH_CALLBACK:null};}
+ function summary(){return {configured:configured&&storeReady,connected:storeReady&&!!current&&(current.kind==='miniapp'&&current.expiresAt===null||current.expiresAt>clock())&&!invalidated&&lastError!=='vk_oauth_reauthorization_required',expiresAt:current?.expiresAt||null,authorizationSource:current?.kind==='miniapp'?'miniapp':current?'vkid':null,lastError,callbackUri:configured?origin+VK_OAUTH_CALLBACK:null};}
+ async function connectMiniApp(access,{expires}={}){
+  if(!configured||!storeReady)throw authError('vk_oauth_reauthorization_required');
+  if(!opaque(access))throw authError('vk_miniapp_token_invalid');
+  let expiresAt=null;if(expires!==undefined&&expires!==null){if(!Number.isSafeInteger(expires)||expires<0||expires>253402300799)throw authError('vk_miniapp_expiry_invalid');if(expires){expiresAt=expires*1000;if(expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');}}
+  if(miniBusy||callbackBusy)throw authError('vk_oauth_callback_busy');miniBusy=true;
+  try{
+   await validate(access,groupId,{fetcher,applicationId:clientId});
+   if(refreshFlight)try{await refreshFlight}catch{}
+   await store({kind:'miniapp',clientId,groupId,accessToken:access,scope:['wall'],expiresAt,expiryReported:expires!==undefined&&expires!==null,updatedAt:clock(),activated:false});
+   await activate();if(!current.activated)throw authError('vk_oauth_activation_failed');heartbeat();return status();
+  }catch(e){if(!current?.activated){lastError=safeCode(e);heartbeat(lastError);}throw authError(safeCode(e));}
+  finally{miniBusy=false;}
+ }
  async function cleanFlows(){
   const active=[];for(const name of await readdir(dir)){if(!/^[\w-]{43}\.json$/.test(name))continue;const path=join(dir,name);let flow;try{flow=JSON.parse(await privateRead(path)||'null')}catch{throw authError('vk_oauth_flow_storage_invalid');}
    if(!flow||flow.expiresAt<=clock())await rm(path,{force:true});else active.push(flow);
@@ -93,7 +107,7 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
   if(!id||!/^[\w-]{43}$/.test(state)||url.searchParams.getAll('state').length!==1)throw authError('vk_oauth_state_invalid');
   const flow=JSON.parse(await privateRead(path)||'null');
   if(!flow||flow.phase!=='pending'||flow.expiresAt<=clock()||!same(flow.stateHash,hash(state)))throw authError('vk_oauth_state_invalid');
-  if(callbackBusy)throw authError('vk_oauth_callback_busy');
+  if(callbackBusy||miniBusy)throw authError('vk_oauth_callback_busy');
   const code=url.searchParams.get('code')||'',deviceId=url.searchParams.get('device_id')||'';
   if(url.searchParams.has('error')){flow.phase='failed';flow.error='vk_oauth_permission_denied';delete flow.verifier;await privateWrite(path,JSON.stringify(flow));throw authError(flow.error);}
   if(!opaque(code)||!device(deviceId)||url.searchParams.getAll('code').length!==1||url.searchParams.getAll('device_id').length!==1)throw authError('vk_oauth_callback_invalid');
@@ -132,9 +146,13 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
   if(['/vk-connect','/vk-connected'].includes(url.pathname)&&req.method==='GET'){page(res,url.pathname==='/vk-connected');return true;}
   throw fail('Метод не поддерживается',405);
  }
- async function kick(){if(stopped||!configured)return;try{heartbeat(lastError);if(!storeReady)return;if(current&&!current.activated)await activate();if(current&&(invalidated||current.expiresAt-clock()<300000)&&clock()>=nextRefresh)await refresh().catch(()=>{});}catch{lastError='vk_oauth_worker_failed';try{heartbeat(lastError)}catch{}console.error('[vk-publication-oauth] worker_failed');}}
+ async function kick(){if(stopped||!configured)return;try{
+  heartbeat(lastError);if(!storeReady)return;
+  if(current?.kind==='miniapp'){if(invalidated||current.expiresAt!==null&&current.expiresAt<=clock()){lastError='vk_oauth_reauthorization_required';heartbeat(lastError);return;}if(!current.activated)await activate();return;}
+  if(current&&!current.activated)await activate();if(current&&(invalidated||current.expiresAt-clock()<300000)&&clock()>=nextRefresh)await refresh().catch(()=>{});
+ }catch{lastError='vk_oauth_worker_failed';try{heartbeat(lastError)}catch{}console.error('[vk-publication-oauth] worker_failed');}}
  function startTimer(){if(configured&&!timer){timer=setInterval(kick,60000);timer.unref();kick();}}
  async function stop(){stopped=true;if(timer)clearInterval(timer);if(refreshFlight)try{await refreshFlight}catch{}if(activationFlight)try{await activationFlight}catch{}await credentialFlight;}
  function invalidate(token){return serializeCredential(async()=>{if(!storeReady||!current||current.accessToken!==token)return;invalidated=true;current.invalidated=true;lastError='vk_oauth_reauthorization_required';nextRefresh=0;await privateWrite(credentialFile,encoded(current));heartbeat(lastError);});}
- return {configured:configured&&storeReady,hasCredential:()=>storeReady&&!!current,accessToken,summary,status,handle,matches,start:startTimer,stop,kick,invalidate};
+ return {configured:configured&&storeReady,hasCredential:()=>storeReady&&!!current,accessToken,summary,status,handle,matches,start:startTimer,stop,kick,invalidate,connectMiniApp};
 }

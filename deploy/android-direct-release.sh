@@ -12,6 +12,7 @@ test -n "${DEPLOY_HOST:-}" && test -n "${DEPLOY_KEY:-}"
 ssh_dir="$RUNNER_TEMP/android-signing-ssh-$mode"
 trap 'rm -rf "$ssh_dir"' EXIT
 bash deploy/prepare-ssh.sh "$ssh_dir"
+export DEPLOY_PORT="$(cat "$ssh_dir/port")"
 port="${DEPLOY_PORT:-22}";[[ "$port" =~ ^[0-9]{1,5}$ ]] || exit 2
 options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
 host="$DEPLOY_USER@$DEPLOY_HOST"
