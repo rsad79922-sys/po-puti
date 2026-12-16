@@ -1,0 +1,33 @@
+name: Check restored VPS SSH access
+on:
+  push:
+    branches: [ops/community-target-discovery]
+    paths: ['.github/workflows/check-restored-ssh.yml']
+permissions:
+  contents: read
+concurrency:
+  group: po-puti-readonly-inspection
+  cancel-in-progress: false
+jobs:
+  inspect-restored-access:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Verify the existing server host key and read current application routing
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: '2233'
+        run: |
+          set -euo pipefail
+          umask 077
+          ssh_dir="$RUNNER_TEMP/restored-vps-ssh"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          node scripts/probe-vk-miniapp-network.mjs
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          ssh -i "$ssh_dir/key" -p "$DEPLOY_PORT" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 \
+            "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-vk-server-oauth.mjs
