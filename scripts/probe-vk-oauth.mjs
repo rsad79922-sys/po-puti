@@ -32,13 +32,14 @@ async function probe(scope,variant={}){
    }catch{
     const title=text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
     result.html=true;result.title=title?.replace(/\s+/g,' ').trim().slice(0,120)||null;
-    if(process.env.VK_SCOPE_PHASE==='entry'){
+    if(pkce){
      result.scriptUrls=[...text.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].slice(0,12).map(m=>{try{const u=new URL(m[1],url);return u.protocol==='https:'?u.origin+u.pathname:null}catch{return null}}).filter(Boolean);
      result.bootstrapKeys=[...new Set([...text.matchAll(/\b(?:window|globalThis)\.([A-Za-z_$][\w$]*)\s*=/g)].map(m=>m[1]))].slice(0,20);
      result.publicErrorMarkers=['invalid_client','invalid_scope','invalid_redirect_uri','invalid_request','redirect_uri_mismatch','Ошибка загрузки'].filter(s=>text.includes(s));
      result.mentionsOwnApp=text.includes(appId);
      const init=text.match(/window\.init\s*=\s*(\{[\s\S]*?\});/);
-     if(init)try{const data=JSON.parse(init[1]);result.initKeys=Object.keys(data).slice(0,40);const errors=[];const walk=(v,path='',depth=0)=>{if(depth>6||!v||typeof v!=='object')return;for(const [k,value]of Object.entries(v)){const p=path?path+'.'+k:k;if(typeof value==='object')walk(value,p,depth+1);else if(/error|app_type|appType/.test(p)&&['string','number','boolean'].includes(typeof value))errors.push({field:p,value:String(value).replace(/[\r\n]/g,' ').replace(/vk[12]\.[A-Za-z0-9._-]+/g,'[redacted]').slice(0,300)});}};walk(data);result.initialErrors=errors.slice(0,20);}catch{result.initParseFailed=true;}
+     result.authorizationEntryAccepted=null;
+     if(init)try{const data=JSON.parse(init[1]);result.initKeys=Object.keys(data).slice(0,40);const errors=[];const walk=(v,path='',depth=0)=>{if(depth>6||!v||typeof v!=='object')return;for(const [k,value]of Object.entries(v)){const p=path?path+'.'+k:k;if(typeof value==='object')walk(value,p,depth+1);else if(/error|app_type|appType/.test(p)&&['string','number','boolean'].includes(typeof value))errors.push({field:p,value:String(value).replace(/[\r\n]/g,' ').replace(/vk[12]\.[A-Za-z0-9._-]+/g,'[redacted]').slice(0,300)});}};walk(data);result.initialErrors=errors.slice(0,20);if(data.data&&typeof data.data==='object')result.authorizationEntryAccepted=!data.data.auth_error;if(data.data?.auth_error){result.error=String(data.data.auth_error.code||'vk_authorization_entry_rejected').slice(0,100);result.error_description=String(data.data.auth_error.message||'').slice(0,300);}result.requestedCallback=first.searchParams.get('redirect_uri');result.initialParamKeys=Object.keys(data.params||{}).slice(0,25);result.redirectEchoMatches=typeof data.params?.redirect_uri==='string'?data.params.redirect_uri===result.requestedCallback:null;}catch{result.initParseFailed=true;}
     }
    }
    return result;
