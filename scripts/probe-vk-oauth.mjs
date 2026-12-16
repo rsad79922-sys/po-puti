@@ -4,12 +4,13 @@ import {randomBytes,createHash} from 'node:crypto';
 const appId=process.env.VK_APPLICATION_ID||process.argv[2]||'';
 if(!/^\d{1,20}$/.test(appId))throw Error('A public VK application ID is required');
 const hosts=new Set(['oauth.vk.com','oauth.vk.ru','id.vk.com','id.vk.ru','login.vk.com','login.vk.ru']);
-async function probe(scope){
- const pkce=process.env.VK_SCOPE_PHASE==='pkce',first=new URL(pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
+async function probe(scope,variant={}){
+ const pkce=['pkce','entry'].includes(process.env.VK_SCOPE_PHASE),first=new URL(variant.host?'https://'+variant.host+'/authorize':pkce?'https://id.vk.com/authorize':'https://oauth.vk.com/authorize');
  for(const [k,v] of Object.entries({client_id:appId,display:'page',redirect_uri:pkce?'https://vputipoputka.ru/api/bots/vk/oauth/callback':'https://oauth.vk.com/blank.html',response_type:pkce?'code':'token',v:'5.199',state:randomBytes(24).toString('hex')}))first.searchParams.set(k,v);
  if(pkce){const verifier=randomBytes(32).toString('base64url');first.searchParams.set('code_challenge',createHash('sha256').update(verifier).digest('base64url'));first.searchParams.set('code_challenge_method','S256');}
+ if(variant.sdk){first.searchParams.set('app_id',appId);first.searchParams.set('sdk_type','vkid');first.searchParams.set('v','2.6.1');first.searchParams.set('prompt','');}
  if(scope!==null)first.searchParams.set('scope',scope);
- const summary={applicationId:appId,requestedScope:scope??'default'};let url=first;
+ const summary={applicationId:appId,requestedScope:scope??'default',...(variant.name?{variant:variant.name}:{})};let url=first;
  try{
   for(let n=0;n<6;n++){
    const response=await fetch(url,{redirect:'manual',signal:AbortSignal.timeout(10000)});
@@ -30,6 +31,12 @@ async function probe(scope){
    }catch{
     const title=text.match(/<title[^>]*>([^<]*)<\/title>/i)?.[1];
     result.html=true;result.title=title?.replace(/\s+/g,' ').trim().slice(0,120)||null;
+    if(process.env.VK_SCOPE_PHASE==='entry'){
+     result.scriptUrls=[...text.matchAll(/<script[^>]+src=["']([^"']+)["']/g)].slice(0,12).map(m=>{try{const u=new URL(m[1],url);return u.protocol==='https:'?u.origin+u.pathname:null}catch{return null}}).filter(Boolean);
+     result.bootstrapKeys=[...new Set([...text.matchAll(/\b(?:window|globalThis)\.([A-Za-z_$][\w$]*)\s*=/g)].map(m=>m[1]))].slice(0,20);
+     result.publicErrorMarkers=['invalid_client','invalid_scope','invalid_redirect_uri','invalid_request','redirect_uri_mismatch','Ошибка загрузки'].filter(s=>text.includes(s));
+     result.mentionsOwnApp=text.includes(appId);
+    }
    }
    return result;
   }
@@ -37,5 +44,9 @@ async function probe(scope){
  }catch(error){return {...summary,error:['AbortError','TimeoutError'].includes(error?.name)?'network_timeout':'network_or_response_error'};}
 }
 const scopes=process.env.VK_SCOPE_PHASE==='pkce'?['wall']:process.env.VK_SCOPE_PHASE==='additional'?['wall,offline','wall,groups']:[null,'wall','wall,groups,offline'];
-const results=await Promise.all(scopes.map(probe));
+const results=process.env.VK_SCOPE_PHASE==='entry'?await Promise.all([
+ probe('wall',{name:'current-com',host:'id.vk.com'}),probe('wall',{name:'current-ru',host:'id.vk.ru'}),
+ probe('wall',{name:'sdk-com',host:'id.vk.com',sdk:true}),probe('wall',{name:'sdk-ru',host:'id.vk.ru',sdk:true}),
+ probe(null,{name:'sdk-default-ru',host:'id.vk.ru',sdk:true}),probe('vkid.personal_info wall',{name:'sdk-personal-wall-ru',host:'id.vk.ru',sdk:true})
+]):await Promise.all(scopes.map(scope=>probe(scope)));
 for(const result of results)console.log('VK_PUBLIC_OAUTH_PROBE',JSON.stringify(result));
