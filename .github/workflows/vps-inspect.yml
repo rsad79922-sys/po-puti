@@ -11,6 +11,10 @@ on:
         default: full
         type: choice
         options: [full, telegram, vk, publications, vk-oauth, vk-server-oauth]
+      ssh_port:
+        description: Alternative SSH port configured by the owner in VPS console
+        required: false
+        type: string
       vk_application_id:
         description: Public VK application ID for tokenless OAuth parameter diagnosis
         required: false
@@ -46,7 +50,7 @@ jobs:
           DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
           DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
-          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          DEPLOY_PORT: ${{ inputs.ssh_port || secrets.POPUTI_DEPLOY_PORT }}
         run: |
           set -euo pipefail
           umask 077
