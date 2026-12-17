@@ -25,7 +25,24 @@ export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
  async function handle(req,res,url,{readBody,send,rate}){
   if(!paths.has(url.pathname)&&url.pathname!=='/vk-connect')return false;
   if(url.pathname==='/vk-connect'){if(!configured)return false;if(req.method!=='GET')return false;res.writeHead(303,{location:'https://vk.ru/app'+appId,'cache-control':'no-store','referrer-policy':'no-referrer'});res.end();return true;}
-  if(!configured)throw fail('Подключение мини-приложения ещё не настроено',503);
+  // A retired Mini App may launch the website but must never receive Web credentials.
+  const webLaunch=oauth?.configured&&origin==='https://api.vputipoputka.ru'&&env.PUBLIC_ORIGIN==='https://vputipoputka.ru'&&appId==='54885524'&&env.VK_OAUTH_CLIENT_ID==='54973446';
+  if(webLaunch&&req.method==='GET'&&url.pathname===base){
+   rate();
+   const nonce=randomBytes(18).toString('base64url');
+   res.removeHeader('x-frame-options');
+   res.setHeader('content-type','text/html; charset=utf-8');
+   res.setHeader('cache-control','no-store');
+   res.setHeader('referrer-policy','no-referrer');
+   res.setHeader('content-security-policy',"default-src 'none'; script-src 'self' 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; base-uri 'none'; form-action 'none'; frame-ancestors https://vk.ru https://vk.com https://*.vk.ru https://*.vk.com");
+   res.end(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>По пути</title>
+   <style nonce="${nonce}">body{font:17px/1.5 system-ui;color:#162945;margin:32px auto;padding:20px;max-width:480px}a{color:#075bb9}main>a{display:block;background:#086bdc;color:white;border-radius:12px;padding:14px;text-decoration:none;text-align:center}footer{margin-top:30px;font-size:15px}</style>
+   <main><h1>По пути</h1><p>Найдите попутчиков или предложите поездку на сайте.</p><a href="https://vputipoputka.ru/" target="_blank" rel="noopener noreferrer">Открыть «По пути»</a></main>
+   <footer>Администратору сообщества · <a href="https://vputipoputka.ru/vk-connect" target="_blank" rel="noopener noreferrer">Настроить публикации</a></footer>
+   <script src="/vk-miniapp/bridge.js"></script><script nonce="${nonce}">window.vkBridge?.send('VKWebAppInit').catch(()=>{});</script></html>`);
+   return true;
+  }
+  if(!configured&&!(webLaunch&&req.method==='GET'&&url.pathname===base+'bridge.js'))throw fail('Подключение мини-приложения ещё не настроено',503);
   res.setHeader('cache-control','no-store');res.setHeader('referrer-policy','no-referrer');
   if(req.method==='GET'&&url.pathname===base){rate();page(res);return true;}
   if(req.method==='GET'&&[base+'bridge.js',base+'client.js'].includes(url.pathname)){
