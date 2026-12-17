@@ -13,6 +13,9 @@ const fail=code=>Object.assign(Error('VK OAuth preparation failed; credentials r
 async function main(){
  process.umask(0o077);if(process.getuid?.()!==0)throw fail('root_required');
  let raw='';for await(const chunk of process.stdin){raw+=chunk;if(raw.length>20000)throw fail('input_too_large');}const input=JSON.parse(raw);
+ // Explicit migration only: rotate:<current Mini App>:<new Web client>:<unchanged group>.
+ const rotation=/^rotate:(\d{1,20}):(\d{1,20}):(\d{1,15})$/.exec(input.vkApplicationId);
+ if(rotation)input.vkApplicationId=rotation[2];
  if(input.channels!=='vk'||!/^\d{1,20}$/.test(input.vkApplicationId||''))throw fail('vk_application_id_required');
  const miniOrigin=input.vkMiniAppOrigin||'';
  if(miniOrigin){let url;try{url=new URL(miniOrigin)}catch{throw fail('vk_miniapp_origin_invalid')}if(url.protocol!=='https:'||url.origin!==miniOrigin)throw fail('vk_miniapp_origin_invalid');}
@@ -23,7 +26,14 @@ async function main(){
  if(miniOrigin)try{await lstat('/opt/po-puti/server/vk-miniapp.mjs');await lstat('/opt/po-puti/node_modules/@vkontakte/vk-bridge/dist/browser.min.js')}catch{throw fail('deploy_vk_miniapp_first');}
  const groupId=normalizeVkGroupId(input.vkGroupId||readBotEnv(text,'VK_GROUP_ID'));if(!groupId)throw fail('vk_community_required');
  const previousClient=readBotEnv(text,'VK_OAUTH_CLIENT_ID'),previousGroup=readBotEnv(text,'VK_PUBLICATION_GROUP_ID');
- if(previousClient&&previousClient!==input.vkApplicationId||previousGroup&&previousGroup!==groupId)throw fail('explicit_provider_rotation_required');
+ if(rotation){
+  if(miniOrigin||previousClient!==rotation[1]||previousClient!==readBotEnv(text,'VK_MINIAPP_ID')||
+     previousClient===rotation[2]||previousGroup!==rotation[3]||groupId!==previousGroup)
+   throw fail('rotation_source_mismatch');
+  try{await lstat(join(dataDir,'vk-publication-oauth','credentials.env'));throw fail('rotation_existing_credentials');}
+  catch(e){if(e.code!=='ENOENT')throw e;}
+  if(readBotEnv(text,'VK_WALL_TOKEN'))throw fail('rotation_existing_wall_token');
+ }else if(previousClient&&previousClient!==input.vkApplicationId||previousGroup&&previousGroup!==groupId)throw fail('explicit_provider_rotation_required');
  const db=new DatabaseSync(join(dataDir,'po-puti.sqlite'));db.exec('PRAGMA busy_timeout=5000');
  try{
   const rideId=input.rideReference?publicationRideId(input.rideReference,origin):'';
