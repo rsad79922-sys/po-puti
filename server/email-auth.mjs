@@ -25,8 +25,8 @@ export function migrateEmail(db){
 }
 
 export function smtpMailer(env=process.env){
- if(env.EMAIL_AUTH_ENABLED!=='1')return null;
- const {SMTP_HOST:host,SMTP_USER:user,SMTP_PASSWORD:pass,SMTP_FROM:from,EMAIL_AUTH_SECRET:secret}=env;
+ if(env.EMAIL_AUTH_ENABLED!=='1'&&!(env.PUBLIC_ORIGIN==='https://vputipoputka.ru'&&env.EMAIL_AUTH_ENABLED===undefined))return null;
+ const {SMTP_HOST:host,SMTP_USER:user,SMTP_PASSWORD:pass,SMTP_FROM:from='rekor@inbox.ru',EMAIL_AUTH_SECRET:secret}=env;
  const port=Number(env.SMTP_PORT||465);
  const secure=env.SMTP_SECURE==='1'||(env.SMTP_SECURE!=='0'&&port===465);
  if(!host||!user||!pass||!normalizeEmail(from)||!secret||secret.length<32||!Number.isInteger(port)||port<1||port>65535){
@@ -40,7 +40,7 @@ export function smtpMailer(env=process.env){
  }};
 }
 
-export function createEmailAuth(db,{mailer, hash, validPassword, jsonError, isUnavailable, policyVersion, clock=Date.now}){
+export function createEmailAuth(db,{needsInitialPassword=()=>false,mailer, hash, validPassword, jsonError, isUnavailable, policyVersion, clock=Date.now}){
  const get=(sql,...p)=>db.prepare(sql).get(...p),run=(sql,...p)=>db.prepare(sql).run(...p);
  const atomic=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}};
  const proof=(id,code)=>createHmac('sha256',mailer.secret).update('code:'+id+':'+code).digest('hex');
@@ -92,7 +92,11 @@ export function createEmailAuth(db,{mailer, hash, validPassword, jsonError, isUn
    payload=JSON.stringify({name,phone,salt,hash:await digest(data.password,salt),policy:policyVersion()});
   }else if(purpose==='bind'){
    user=available(actor?.id);
-   if(!user||!await passwordMatches(user,data.password)||available(user.id)?.hash!==user.hash)throw jsonError('Введите текущий пароль обычного аккаунта',403);
+   if(needsInitialPassword(user)){
+    if(!validPassword(data.password)||data.password!==data.confirmPassword)throw jsonError('Введите новый пароль дважды.');
+    const salt=randomBytes(20).toString('hex');
+    payload=JSON.stringify({salt,hash:await digest(data.password,salt)});
+   }else if(!user||!await passwordMatches(user,data.password)||available(user.id)?.hash!==user.hash)throw jsonError('Введите текущий пароль обычного аккаунта',403);
    if(get('SELECT 1 FROM verified_emails WHERE email=?',email))throw jsonError('Этот адрес нельзя привязать',409);
   }else{
    const candidate=byEmail(email);
@@ -169,6 +173,11 @@ export function createEmailAuth(db,{mailer, hash, validPassword, jsonError, isUn
    if(!user||fingerprint(user)!==row.fingerprint)throw badCode();
    if(purpose==='bind'){
     if(get('SELECT 1 FROM verified_emails WHERE email=? AND user_id<>?',row.email,user.id))throw jsonError('Этот адрес нельзя привязать',409);
+    if(row.payload){
+     if(!needsInitialPassword(user))throw badCode();
+     const initial=JSON.parse(row.payload);
+     run('UPDATE users SET salt=?,hash=? WHERE id=?',initial.salt,initial.hash,user.id);
+    }
     run('INSERT INTO verified_emails(user_id,email) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email',user.id,row.email);
    }else{
     if(emailOf(user.id)!==row.email)throw badCode();

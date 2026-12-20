@@ -19,6 +19,7 @@ try{
   await page.locator('#login-form').waitFor();
   const link=page.getByRole('link',{name:'Открыть чат в Telegram'});
   assert.equal(await link.getAttribute('href'),target);
+  assert.equal(await page.getByRole('link',{name:'Открыть в MAX'}).getAttribute('href'),'https://max.ru/se1000013621_bot');
   assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
   assert.equal(visits,0,'Telegram must open only after a click');
   const box=await link.boundingBox(), buttons=await page.getByRole('button',{name:'Уведомления',exact:true}).first().boundingBox();

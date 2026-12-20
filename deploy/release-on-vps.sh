@@ -51,6 +51,26 @@ if [[ -f "$CANDIDATE/server/lifecycle.mjs" ]] && grep -Eq 'INSERT INTO (rides|re
   exit 2
 fi
 
+# Never replace a working registration page with one that cannot send codes.
+if [[ -f /etc/po-puti/po-puti.env ]]; then
+  node --input-type=module <<'PREFLIGHT'
+import {readFileSync} from 'node:fs';
+import {parseEnv} from 'node:util';
+const env=parseEnv(readFileSync('/etc/po-puti/po-puti.env','utf8'));
+if(env.PUBLIC_ORIGIN==='https://vputipoputka.ru'){
+  const missing=['SMTP_HOST','SMTP_USER','SMTP_PASSWORD'].filter(k=>!env[k]);
+  if(env.EMAIL_AUTH_ENABLED!==undefined && env.EMAIL_AUTH_ENABLED!=='1')missing.push('EMAIL_AUTH_ENABLED');
+  if((env.EMAIL_AUTH_SECRET||'').length<32)missing.push('EMAIL_AUTH_SECRET');
+  if((env.SMTP_FROM??'rekor@inbox.ru').toLowerCase()!=='rekor@inbox.ru')missing.push('SMTP_FROM');
+  if(missing.length){
+    console.error('Email registration is not ready. Check '+missing.join(', '));
+    process.exit(2);
+  }
+  for(const key of ['TELEGRAM_BOT_TOKEN','MAX_BOT_TOKEN'])if(!env[key])console.warn('Mini App login unavailable: '+key+' is missing');
+}
+PREFLIGHT
+fi
+
 # Consistent online SQLite backup in WAL mode. Create destination exclusively.
 install -d -m 0700 "$BACKUP_ROOT"
 SHORT_SHA="$(printf '%s' "$TARGET_SHA" | cut -c1-8)"

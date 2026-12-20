@@ -4,6 +4,7 @@
  * Demo / private test deployment, not a production hardening claim.
  * Behind an HTTPS reverse proxy; never expose this directly on the public internet.
  */
+import {createMiniAuth} from './mini-auth.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -106,8 +107,13 @@ const saltHash = (password,salt) => new Promise((resolve,reject)=>{
  });
 });
 const jsonError=(message,status=400)=>Object.assign(new Error(message),{status});
-const emailAuth=createEmailAuth(database,{mailer:smtpMailer(),hash:boundedHash,validPassword:passwordValid,jsonError,isUnavailable:privacy.isUnavailable,policyVersion:()=>clientConfig().privacy.policyVersion});
+const needsInitialPassword=user=>!!user&&user.username.startsWith('mini_')&&!emailAuth.emailOf(user.id)&&!!q('SELECT 1 FROM mini_accounts WHERE user_id=?',user.id);
+const emailAuth=createEmailAuth(database,{needsInitialPassword,mailer:smtpMailer(),hash:boundedHash,validPassword:passwordValid,jsonError,isUnavailable:privacy.isUnavailable,policyVersion:()=>clientConfig().privacy.policyVersion});
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
+const miniAuth=createMiniAuth({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,
+ unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion});
+database.exec('CREATE TRIGGER IF NOT EXISTS mini_account_erasure AFTER INSERT ON account_deletions BEGIN DELETE FROM mini_accounts WHERE user_id=NEW.user_id; END');
+const emailRequired=PUBLIC_ORIGIN==='https://vputipoputka.ru'||process.env.EMAIL_AUTH_ENABLED==='1';
 if(PUBLIC_ORIGIN && (new URL(PUBLIC_ORIGIN).origin!==PUBLIC_ORIGIN || !PUBLIC_ORIGIN.startsWith('https://')))throw Error('PUBLIC_ORIGIN must be an HTTPS origin');
 const COOKIE_NAME='poputi_session_v3';
 const SESSION_MS=30*24*3600000;
@@ -295,14 +301,20 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
  const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
- if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled};
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired};
+ if(path==='/api/mini-auth'&&method==='POST'){
+   checkRate('mini:'+clientIp(req));
+   const user=await miniAuth(data);
+   return user?loggedIn(user,req,res):{chooseAccount:true};
+ }
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
    checkRate(clientIp(req));
    return emailAuth.request(emailRoute[1],emailRoute[2],data,emailRoute[1]==='bind'?requireActor(req):null);
  }
- if(path==='/api/email-auth/account'&&method==='GET')return {email:emailAuth.emailOf(requireActor(req).id)};
+ if(path==='/api/email-auth/account'&&method==='GET'){const user=requireActor(req);return {email:emailAuth.emailOf(user.id),initialPassword:needsInitialPassword(user)}}
  if(path==='/api/register' && method==='POST'){
+    if(emailRequired&&!emailAuth.enabled)throw jsonError('Регистрация по почте временно недоступна.',503);
     if(emailAuth.enabled)throw jsonError('Новые аккаунты создаются через электронную почту. Обновите приложение или откройте сайт.',409);
    checkRate(clientIp(req));if(data.clientVersion===5&&data.termsAccepted!==true)throw jsonError('Подтвердите согласие с условиями обработки данных');const uname=clean(data.username,33).toLowerCase();if(!usernameValid(uname)||!passwordValid(data.password))throw jsonError('Логин должен содержать 3–32 символа, пароль — не менее 8');
    if(q('SELECT id FROM users WHERE username=?',uname))throw jsonError('Этот логин уже занят',409);
