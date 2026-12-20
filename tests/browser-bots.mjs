@@ -24,14 +24,30 @@ try{
  await page.goto(app.base+'/#/profile');await page.locator('[data-bot-unlink]').waitFor();
  await page.locator('[data-bot-unlink]').click();await page.locator('[data-bot-unlink-confirm]').click();await page.waitForFunction(()=>!document.querySelector('[data-bot-unlink]'));
  assert.equal(db.prepare('SELECT user_id FROM bot_identities WHERE id=?').get(id).user_id,null);
+ await page.locator('[data-bot-invite]').click();
+ const dialog=page.getByRole('dialog');
+ const invitation=dialog.locator('a[href*="/r/"]');
+ await invitation.waitFor();
+ assert.equal(await invitation.count(),1);
+ const invitePath=new URL(await invitation.getAttribute('href'),app.base).pathname;
+ assert.match(invitePath,/^\/r\/[A-Za-z0-9_-]{12}\/app$/);
+ for (const channel of ['app','telegram','vk']) {
+  const response=await fetch(app.base+invitePath.replace(/app$/,channel),{redirect:'manual'});
+  assert.equal(response.status,302);
+  assert.match(response.headers.get('location'),/#\/search$/);
+  assert.match(response.headers.get('set-cookie'),/poputi_ref=/);
+ }
+ await page.locator('[data-action="modal-close"]').first().click();
  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(userId);
  await page.reload();await page.locator('#profile-form').waitFor();await page.goto(app.base+'/#/admin');
  await page.locator('[data-v3-action="admin-section"][data-section="bots"]').click();
  await page.locator('[data-bot-form="campaign"]').waitFor();
  await page.locator('[data-community-publications]').waitFor();assert.equal(await page.locator('[data-publication-channel]:disabled').count(),2);
  await page.locator('[data-bot-form="campaign"] [name="source"]').fill('<img src=x onerror=window.xss=1>');
- await page.locator('[data-bot-form="campaign"] [type="submit"]').click();await page.locator('[data-bot-material]').waitFor();assert.equal(await page.evaluate(()=>window.xss),undefined);
- await page.locator('[data-bot-material]').click();await page.locator('#dialog-title').filter({hasText:'Материалы для ChatGPT'}).waitFor();await page.locator('[data-action="modal-close"]').first().click();
+ await page.locator('[data-bot-form="campaign"] [type="submit"]').click();
+ const material=page.locator('section').filter({has:page.getByRole('heading',{name:'<img src=x onerror=window.xss=1>',exact:true})}).locator('[data-bot-material]');
+ await material.waitFor();assert.equal(await page.evaluate(()=>window.xss),undefined);
+ await material.click();await page.locator('#dialog-title').filter({hasText:'Материалы для ChatGPT'}).waitFor();await page.locator('[data-action="modal-close"]').first().click();
  await page.locator('[data-bot-form="broadcast/draft"] [name="text"]').fill('Информация с отдельным согласием');await page.locator('[data-bot-form="broadcast/draft"] [type="submit"]').click();
  await page.locator('[data-bot-confirm-broadcast]').waitFor();assert.equal(db.prepare('SELECT status FROM bot_broadcasts').get().status,'draft');
  await page.locator('[data-action="modal-close"]').first().click();await page.locator('[data-bot-history]').first().click();await page.getByText('История сообщений',{exact:true}).waitFor();

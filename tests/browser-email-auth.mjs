@@ -56,6 +56,9 @@ try{
  await fill('email','new-browser@example.test');await fill('password',next);await mailSubmit();
  await fill('code',await sink.code(2));await mailSubmit();
  await page.getByText(/new-browser@example\.test/).waitFor();
+ await page.getByRole('link',{name:'Восстановить пароль'}).click();
+ await page.getByRole('heading',{name:'Восстановление пароля'}).waitFor();
+ assert.equal(await form.locator('[name="email"]').count(),1);
  assert.deepEqual(errors,[]);
  console.log('PASS: new signup, separate confirmation and sign-in, password recovery, and legacy binding through the browser');
 }finally{if(browser)await browser.close();await app.stop();await sink.close()}

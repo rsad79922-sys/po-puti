@@ -55,7 +55,8 @@ function ownEmailStatus(){
   }).catch(()=>{}).finally(()=>{if(emailOwnerPending===pending)emailOwnerPending=null});
  }
  return `<section class="section-card"><h3>Электронная почта для входа</h3>${emailOwner===id&&accountEmail?`<p>${safe(accountEmail)} · подтверждена</p>`:'<p>Привяжите почту, чтобы входить и восстанавливать пароль.</p>'}
- <a class="btn btn-ghost" href="#/email-bind">${emailOwner===id&&accountEmail?'Сменить почту':'Привязать почту'}</a></section>`;
+ <a class="btn btn-ghost" href="#/email-bind">${emailOwner===id&&accountEmail?'Сменить почту':'Привязать почту'}</a>
+ ${emailOwner===id&&accountEmail?'<a class="btn btn-ghost" href="#/email-reset">Восстановить пароль</a>':''}</section>`;
 }
 const emailInput='<label class="field">Электронная почта<input type="email" name="email" maxlength="254" autocomplete="email" required></label>';
 const newPasswordInputs='<label class="field">Новый пароль<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><label class="field">Повторите пароль<input type="password" name="confirmPassword" autocomplete="new-password" minlength="8" maxlength="128" required></label>';
