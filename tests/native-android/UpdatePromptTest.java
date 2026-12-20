@@ -8,14 +8,12 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.json.JSONObject;
-import java.util.List;
 
 /** Synthetic public metadata, real native dialog, no downloads or user accounts. */
 @RunWith(AndroidJUnit4.class)
 public class UpdatePromptTest {
  private AccessibilityNodeInfo find(String text){
-  AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
-  if(root==null)return null;List<AccessibilityNodeInfo> nodes=root.findAccessibilityNodeInfosByText(text);for(AccessibilityNodeInfo node:nodes)if(text.equalsIgnoreCase(node.getText()==null?"":node.getText().toString()))return node;return null;
+  return SharedUiSmokeTest.findExactText(SharedUiSmokeTest.activeAppWindow(),text);
  }
  private AccessibilityNodeInfo await(String text)throws Exception{
   long until=System.currentTimeMillis()+10000;while(System.currentTimeMillis()<until){AccessibilityNodeInfo node=find(text);if(node!=null)return node;Thread.sleep(100);}throw new AssertionError("Expected update control: "+text);
