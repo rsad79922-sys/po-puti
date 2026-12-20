@@ -9,7 +9,7 @@ const app=readFileSync(new URL('app.js',root),'utf8');
 
 assert.match(sw,/addEventListener\s*\(\s*['"]fetch['"]/, 'Network First handler required');
 assert.match(sw,/NETWORK_TIMEOUT_MS = 15000/);
-assert.match(sw,/CACHE_NAME = CACHE_PREFIX \+ 'publications-v1'/,'shell release must use a fresh cache version');
+assert.match(sw,/CACHE_NAME = CACHE_PREFIX \+ 'publications-v2'/,'shell release must use a fresh cache version');
 assert.doesNotMatch(sw,/event\.waitUntil\(caches\.open\(CACHE_NAME\)/,'cache updates must not call waitUntil after an awaited fetch');
 assert.match(sw,/caches\.delete/, 'old poisoned PWA caches must be cleared');
 assert.match(sw,/skipWaiting/);

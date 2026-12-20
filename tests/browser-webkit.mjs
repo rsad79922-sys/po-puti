@@ -16,6 +16,7 @@ const root=resolve(fileURLToPath(new URL('../www/',import.meta.url)));
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webmanifest':'application/manifest+json','.png':'image/png','.svg':'image/svg+xml'};
 const server=http.createServer(async(req,res)=>{
  const pathname=new URL(req.url,'http://localhost').pathname;
+ if(pathname==='/r/DEMOabc12_-x/app'){res.writeHead(302,{location:'/#/ride/synthetic-ride', 'cache-control':'no-store','set-cookie':'test_ref=checked; Path=/; HttpOnly; SameSite=Lax'});res.end();return}
  if(pathname==='/config.js'){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end('window.PO_PUTI_BACKEND = true;');return}
  if(pathname==='/api/health'){res.writeHead(200,{'content-type':'application/json'});res.end('{"ok":true}');return}
  const path=resolve(root,'.'+(pathname==='/'?'/index.html':pathname));
@@ -70,6 +71,13 @@ try{
  await page.reload({waitUntil:'domcontentloaded',timeout:20000});
  await expectLogin('reopen after network recovery');
  console.log('WebKit iPhone reopen after network recovery OK');
+ // A previously installed worker must let the browser follow the referral redirect.
+ await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+ await page.goto(origin+'/r/DEMOabc12_-x/app',{waitUntil:'domcontentloaded',timeout:20000});
+ await expectLogin('referral navigation with installed service worker');
+ assert.match(page.url(), /#\/(?:login|ride\/synthetic-ride)$/);
+ assert((await context.cookies(origin)).some(c=>c.name==='test_ref'&&c.value==='checked'),'referral cookie must be retained');
+ console.log('Referral redirect with active service worker OK');
  await page.goto(origin+'/mobile-check.html',{waitUntil:'domcontentloaded',timeout:20000});
  assert.match(await page.locator('body').innerText(),/проверка загрузки/i);
  await page.goto(origin+'/',{waitUntil:'domcontentloaded',timeout:20000});

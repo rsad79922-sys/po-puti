@@ -1,7 +1,7 @@
 /* Network-first shell. Bump CACHE_NAME whenever the shell release changes.
    API traffic is never intercepted; the new worker activates immediately. */
 const CACHE_PREFIX = 'po-puti-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'publications-v1';
+const CACHE_NAME = CACHE_PREFIX + 'publications-v2';
 const NETWORK_TIMEOUT_MS = 15000;
 const SHELL = new Map([
   ['/index.html', ['text/html']],
@@ -15,6 +15,9 @@ const SHELL = new Map([
   ['/icons/icon.svg', ['image/svg+xml']]
 ]);
 const cacheKey = path => new URL(path, self.location.origin).href;
+// Referral links use server redirects and a referral cookie. Let the browser
+// handle the original navigation and preserve the redirect to the ride hash.
+const REFERRAL_REDIRECT = /^\/r\/[A-Za-z0-9_-]{12}\/(?:app|vk|telegram)$/;
 
 async function fetchComplete(request, path) {
   const controller = new AbortController();
@@ -116,6 +119,7 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin ||
+      REFERRAL_REDIRECT.test(url.pathname) ||
       url.pathname === '/config.js' ||
       url.pathname.startsWith('/downloads/') ||
       url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
