@@ -41,7 +41,9 @@ try{
  };
  for(const [name,source] of Object.entries(stubs))await writeFile(join(bin,name),source,{mode:0o755});
  const source=await readFile(new URL('../deploy/release-on-vps.sh',import.meta.url),'utf8');
- const script=source.replaceAll('/opt/po-puti',app).replaceAll('/var/lib/po-puti-release.env',join(root,'release.env')).replaceAll('/var/lib/po-puti',data).replaceAll('/var/backups/po-puti',backups).replaceAll('/run/lock/po-puti-deploy.lock',join(root,'deploy.lock'));
+ const settings=join(root,'isolated.env');
+ await writeFile(settings,'PUBLIC_ORIGIN=https://vputipoputka.ru\nEMAIL_AUTH_ENABLED=0\n');
+ const script=source.replaceAll('/etc/po-puti/po-puti.env',settings).replaceAll('/opt/po-puti',app).replaceAll('/var/lib/po-puti-release.env',join(root,'release.env')).replaceAll('/var/lib/po-puti',data).replaceAll('/var/backups/po-puti',backups).replaceAll('/run/lock/po-puti-deploy.lock',join(root,'deploy.lock'));
  const scriptPath=join(root,'release.sh');await writeFile(scriptPath,script);
  const env={...process.env,PATH:bin+':'+process.env.PATH,DEPLOY_TEST_LOG:log,DEPLOY_TEST_SHA:candidate};
  let result=spawnSync('bash',[scriptPath,candidate],{env:{...env,DEPLOY_TEST_MODE:'preflight'},encoding:'utf8'});

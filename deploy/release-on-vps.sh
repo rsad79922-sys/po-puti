@@ -51,7 +51,7 @@ if [[ -f "$CANDIDATE/server/lifecycle.mjs" ]] && grep -Eq 'INSERT INTO (rides|re
   exit 2
 fi
 
-# Never replace a working registration page with one that cannot send codes.
+# Report missing settings without leaking values. Email cutover is gated in server.mjs.
 if [[ -f /etc/po-puti/po-puti.env ]]; then
   node --input-type=module <<'PREFLIGHT'
 import {readFileSync} from 'node:fs';
@@ -63,8 +63,7 @@ if(env.PUBLIC_ORIGIN==='https://vputipoputka.ru'){
   if((env.EMAIL_AUTH_SECRET||'').length<32)missing.push('EMAIL_AUTH_SECRET');
   if((env.SMTP_FROM??'rekor@inbox.ru').toLowerCase()!=='rekor@inbox.ru')missing.push('SMTP_FROM');
   if(missing.length){
-    console.error('Email registration is not ready. Check '+missing.join(', '));
-    process.exit(2);
+    console.warn('Email registration is not ready. Check '+missing.join(', '));
   }
   for(const key of ['TELEGRAM_BOT_TOKEN','MAX_BOT_TOKEN'])if(!env[key])console.warn('Mini App login unavailable: '+key+' is missing');
 }

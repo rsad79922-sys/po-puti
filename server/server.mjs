@@ -113,7 +113,11 @@ const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 const miniAuth=createMiniAuth({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,
  unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion});
 database.exec('CREATE TRIGGER IF NOT EXISTS mini_account_erasure AFTER INSERT ON account_deletions BEGIN DELETE FROM mini_accounts WHERE user_id=NEW.user_id; END');
-const emailRequired=PUBLIC_ORIGIN==='https://vputipoputka.ru'||process.env.EMAIL_AUTH_ENABLED==='1';
+// Preserve signup during staged rollout. Once enabled, never fall back to
+// password-only registration on SMTP failure or a missing environment key.
+database.exec('CREATE TABLE IF NOT EXISTS email_activation (id INTEGER PRIMARY KEY CHECK(id=1))');
+if(emailAuth.enabled)run('INSERT OR IGNORE INTO email_activation(id) VALUES(1)');
+const emailRequired=!!q('SELECT 1 FROM email_activation')||process.env.EMAIL_AUTH_ENABLED==='1';
 if(PUBLIC_ORIGIN && (new URL(PUBLIC_ORIGIN).origin!==PUBLIC_ORIGIN || !PUBLIC_ORIGIN.startsWith('https://')))throw Error('PUBLIC_ORIGIN must be an HTTPS origin');
 const COOKIE_NAME='poputi_session_v3';
 const SESSION_MS=30*24*3600000;
