@@ -98,7 +98,10 @@ export function botConversations(c) {
    run('UPDATE bot_identities SET active=1 WHERE id=?',id);
    const ref=update.ref||text.split(/\s+/)[1]||'';
    const campaign=/^r_([\w-]{12})$/.exec(ref);const src=campaign?c.source(id,campaign[1]):null;
-   menu();if(src?.ride_id){const r=trip(src.ride_id,actor(id,false)?.id);card(r);}return;
+   if(i.platform==='telegram'){
+    menu('Привет! Это «По пути» 🚗\n\nЗдесь можно найти попутчиков на междугороднюю поездку или предложить свободные места в своей машине.\n\nНажмите кнопку приложения внизу чата, чтобы посмотреть поездки.');
+   }else menu();
+   if(src?.ride_id){const r=trip(src.ride_id,actor(id,false)?.id);card(r);}return;
   }
   if(!i.active)return;
   if(text==='menu'||text==='/menu'||text==='/cancel'){menu();return;}
