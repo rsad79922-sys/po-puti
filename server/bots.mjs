@@ -117,9 +117,12 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   if(!['telegram','vk','app'].includes(channel))throw fail('Ссылка не найдена',404);
   const c=get('SELECT * FROM bot_campaigns WHERE code=? AND active=1',code);if(!c)throw fail('Ссылка недействительна',404);
   const targets={telegram:configured.telegram?'https://t.me/'+env.TELEGRAM_BOT_USERNAME+'?start=r_'+code:null,vk:configured.vk?'https://vk.com/write-'+env.VK_GROUP_ID+'?ref=r_'+code:null,app:appUrl(c.ride_id?'/ride/'+c.ride_id:'/search')};
-  if(!targets[channel])throw fail('Этот бот пока не подключён',503);
+  // Friend invitations should work even if a messenger bot is unavailable.
+  // Keep the original channel attribution on links already sent to friends.
+  const destination=c.referrer_id&&!c.ride_id&&c.source==='friend'?targets.app:targets[channel];
+  if(!destination)throw fail('Этот бот пока не подключён',503);
   const visit=randomUUID();run('INSERT INTO bot_visits VALUES(?,?,?,?)',visit,code,channel,clock());
-  return {url:targets[channel],visit};
+  return {url:destination,visit};
  }
  const ctx={life,env,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
  const conversation=botConversations(ctx),admin=botsAdmin({...ctx,configured,campaignLinks,transport});
