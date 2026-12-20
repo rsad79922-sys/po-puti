@@ -36,3 +36,7 @@
 /* Three search filters remain on one row on narrow screens. */
 .segmented[aria-label="Тип поездки"]{display:flex;flex-wrap:nowrap}
 .segmented[aria-label="Тип поездки"]>button{flex:1;min-width:0;padding:12px 4px;font-size:14px}
+
+.telegram-launch{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font-weight:800;white-space:nowrap}
+.telegram-launch:hover{background:#ddf5f1}
+.telegram-launch:focus-visible{outline:2px solid var(--teal-dark);outline-offset:2px}
