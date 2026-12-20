@@ -69,7 +69,7 @@
       script.src='/app.js?v=publications-v1';
       script.onload=ready;
       script.onerror=function(){fail('Не удалось загрузить app.js. Проверьте подключение.')};
-      var features=document.createElement('script');features.src='/features-v5.js?v=publications-v1';features.onload=function(){document.body.appendChild(script)};features.onerror=function(){fail('Не удалось загрузить приложение. Повторите попытку.')};document.body.appendChild(features);
+      var features=document.createElement('script');features.src='/features-v5.js?v=publications-v3';features.onload=function(){document.body.appendChild(script)};features.onerror=function(){fail('Не удалось загрузить приложение. Повторите попытку.')};document.body.appendChild(features);
     }
     function start(){
       if(started)return;
