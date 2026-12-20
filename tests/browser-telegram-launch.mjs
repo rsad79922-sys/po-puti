@@ -36,5 +36,23 @@ try{
   await link.waitFor();
   await context.close();
  }
- console.log('PASS: Telegram opens on click at 320, 390 and 1280px; login state and guest search preserved.');
+ for(const fragment of ['#tgWebAppVersion=9.0&tgWebAppPlatform=ios','#/search?tgWebAppVersion=9.0&tgWebAppPlatform=ios']){
+  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',ignoreHTTPSErrors:true});
+  const page=await context.newPage();
+  const link=page.getByRole('link',{name:'Открыть в Telegram'});
+  await page.goto(tls.base+fragment);
+  await page.getByRole('navigation',{name:'Основная навигация'}).waitFor();
+  assert.equal(await link.count(),0,'no Telegram link inside the Mini App');
+  await page.getByRole('navigation',{name:'Основная навигация'}).getByRole('button',{name:'Поиск',exact:true}).click();
+  await page.locator('#search-form').waitFor();
+  assert.equal(await link.count(),0,'hash navigation must not reveal the Telegram link');
+  await page.reload();
+  await page.getByRole('navigation',{name:'Основная навигация'}).waitFor();
+  assert.equal(await link.count(),0,'reload after hash navigation keeps the Mini App context');
+  const ordinaryTab=await context.newPage();
+  await ordinaryTab.goto(tls.base);
+  await ordinaryTab.getByRole('link',{name:'Открыть в Telegram'}).waitFor();
+  await context.close();
+ }
+ console.log('PASS: Telegram opens on click at 320, 390 and 1280px; login state and guest search preserved; link hidden inside Telegram after navigation and reload.');
 }finally{await browser?.close();await app.stop();await tls.stop()}
