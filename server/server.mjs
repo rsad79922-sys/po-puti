@@ -112,6 +112,7 @@ const emailAuth=createEmailAuth(database,{needsInitialPassword,mailer:smtpMailer
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 const miniAuth=createMiniAuth({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,
  unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion});
+database.exec('CREATE TRIGGER IF NOT EXISTS mini_account_erasure AFTER INSERT ON account_deletions BEGIN DELETE FROM mini_accounts WHERE user_id=NEW.user_id; END');
 const emailRequired=PUBLIC_ORIGIN==='https://vputipoputka.ru'||process.env.EMAIL_AUTH_ENABLED==='1';
 if(PUBLIC_ORIGIN && (new URL(PUBLIC_ORIGIN).origin!==PUBLIC_ORIGIN || !PUBLIC_ORIGIN.startsWith('https://')))throw Error('PUBLIC_ORIGIN must be an HTTPS origin');
 const COOKIE_NAME='poputi_session_v3';

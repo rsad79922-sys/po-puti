@@ -40,3 +40,12 @@
 .telegram-launch{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:14px;background:#fff;color:var(--ink);font-weight:800;white-space:nowrap}
 .telegram-launch:hover{background:#ddf5f1}
 .telegram-launch:focus-visible{outline:2px solid var(--teal-dark);outline-offset:2px}
+
+.max-launch{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;border-radius:14px;background:linear-gradient(125deg,#005dcc,#702bbd);color:white;font-weight:800;text-decoration:none}
+.max-launch:focus-visible{outline:2px solid var(--teal-dark);outline-offset:2px}
+@media(max-width:500px){
+ .site-header:has(.max-launch){flex-wrap:wrap;row-gap:10px}
+ .top-actions:has(.max-launch){width:100%;gap:6px}
+ .max-launch{margin-right:auto}
+ .top-actions:has(.max-launch) a{font-size:14px;padding:0 8px}
+}
