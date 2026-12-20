@@ -56,6 +56,9 @@ try{
  }
  const initialUsers=query('SELECT count(*) n FROM users').n;
  await hook('telegram',101,'/start');await hook('vk',202,'Начать');
+ assert.match(lastDialog('telegram',101).text,/^Привет! Это «По пути»/);
+ assert.match(lastDialog('telegram',101).text,/кнопку приложения внизу чата/);
+ assert.equal(lastDialog('vk',202).text,'По пути — найдите попутчиков или предложите поездку.');
  await link('telegram',101,p1);await link('vk',202,p1);
  assert.equal(query('SELECT count(*) n FROM users').n,initialUsers,'linking must not duplicate users');
  await link('telegram',303,driver);

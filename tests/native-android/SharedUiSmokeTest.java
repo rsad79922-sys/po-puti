@@ -3,6 +3,8 @@ package ru.poputi.app;
 import static org.junit.Assert.*;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.test.platform.app.InstrumentationRegistry;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import java.util.concurrent.CountDownLatch;
@@ -127,14 +129,41 @@ public class SharedUiSmokeTest {
             screenshot("search-results");
             scenario.onActivity(activity->((android.widget.ScrollView)activity.findViewById(android.R.id.content).findViewWithTag("po-puti-search-scroll")).fullScroll(android.view.View.FOCUS_UP));
             scenario.onActivity(activity -> findDate(activity.findViewById(android.R.id.content).findViewWithTag("po-puti-native-search")).performClick());
+            AccessibilityNodeInfo window=awaitDateDialog();
+            assertEquals("Only day and month, no year wheel",2,countPickers(window));
             screenshot("search-day-month");
-            android.view.accessibility.AccessibilityNodeInfo window=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
-            assertNotNull(window);assertEquals("Only day and month, no year wheel",2,countPickers(window));
             shell("input keyevent 4");
             CountDownLatch emptyDone=new CountDownLatch(1);
             scenario.onActivity(activity->activity.getBridge().getWebView().evaluateJavascript("Capacitor.Plugins.PoPutiFeatures.showSearch({query:{from:'Уфа',to:'Казань',date:'2030-11-20'},filter:'all',wantedEnabled:true,ads:{enabled:false},items:[]})",answer->emptyDone.countDown()));
             assertTrue(emptyDone.await(5,TimeUnit.SECONDS));Thread.sleep(300);screenshot("search-empty");
         }
+    }
+    // Android 15 CI sometimes overlays our real dialogs with a Pixel Launcher
+    // ANR (see the search-day-month screenshot). Dismiss only that known
+    // system dialog; a "По пути" hang or missing app control must still fail.
+    static AccessibilityNodeInfo activeAppWindow() {
+        AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
+        if(root==null)return null;
+        if("ru.poputi.app".equals(String.valueOf(root.getPackageName())))return root;
+        if("android".equals(String.valueOf(root.getPackageName()))&&findExactText(root,"Pixel Launcher isn't responding")!=null) {
+            AccessibilityNodeInfo close=findExactText(root,"Close app");
+            if(close!=null)close.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return null;
+    }
+    static AccessibilityNodeInfo findExactText(AccessibilityNodeInfo root,String text) {
+        if(root!=null)for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(text))
+            if(node.isVisibleToUser()&&text.equalsIgnoreCase(String.valueOf(node.getText())))return node;
+        return null;
+    }
+    private static AccessibilityNodeInfo awaitDateDialog() throws InterruptedException {
+        long until=android.os.SystemClock.uptimeMillis()+10000;
+        while(android.os.SystemClock.uptimeMillis()<until){
+            AccessibilityNodeInfo root=activeAppWindow();
+            if(findExactText(root,"Выберите день и месяц")!=null)return root;
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Expected visible day/month dialog in По пути");
     }
     private static int countPickers(android.view.accessibility.AccessibilityNodeInfo node){int count="android.widget.NumberPicker".contentEquals(node.getClassName())?1:0;for(int i=0;i<node.getChildCount();i++){android.view.accessibility.AccessibilityNodeInfo child=node.getChild(i);if(child!=null)count+=countPickers(child);}return count;}
     private static android.widget.EditText findDate(android.view.View view){

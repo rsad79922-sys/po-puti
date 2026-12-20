@@ -3,7 +3,7 @@ import {chromium,webkit} from 'playwright';
 import {isolatedServer} from './helpers/server.mjs';
 import {loopbackHttps} from './helpers/https.mjs';
 
-const target='https://t.me/POPUTI_TELEGRAM_BOT?startapp';
+const target='https://t.me/POPUTI_TELEGRAM_BOT';
 const tls=await loopbackHttps(),app=await isolatedServer({PUBLIC_ORIGIN:tls.base});
 tls.forwardTo(app.base);
 let browser;
@@ -17,7 +17,7 @@ try{
   const page=await context.newPage();
   await page.goto(tls.base);
   await page.locator('#login-form').waitFor();
-  const link=page.getByRole('link',{name:'Открыть в Telegram'});
+  const link=page.getByRole('link',{name:'Открыть чат в Telegram'});
   assert.equal(await link.getAttribute('href'),target);
   assert.equal(await link.getAttribute('rel'),'noopener noreferrer');
   assert.equal(visits,0,'Telegram must open only after a click');
@@ -39,7 +39,7 @@ try{
  for(const fragment of ['#tgWebAppVersion=9.0&tgWebAppPlatform=ios','#/search?tgWebAppVersion=9.0&tgWebAppPlatform=ios']){
   const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block',ignoreHTTPSErrors:true});
   const page=await context.newPage();
-  const link=page.getByRole('link',{name:'Открыть в Telegram'});
+  const link=page.getByRole('link',{name:'Открыть чат в Telegram'});
   await page.goto(tls.base+fragment);
   await page.getByRole('navigation',{name:'Основная навигация'}).waitFor();
   assert.equal(await link.count(),0,'no Telegram link inside the Mini App');
@@ -51,7 +51,7 @@ try{
   assert.equal(await link.count(),0,'reload after hash navigation keeps the Mini App context');
   const ordinaryTab=await context.newPage();
   await ordinaryTab.goto(tls.base);
-  await ordinaryTab.getByRole('link',{name:'Открыть в Telegram'}).waitFor();
+  await ordinaryTab.getByRole('link',{name:'Открыть чат в Telegram'}).waitFor();
   await context.close();
  }
  console.log('PASS: Telegram opens on click at 320, 390 and 1280px; login state and guest search preserved; link hidden inside Telegram after navigation and reload.');
