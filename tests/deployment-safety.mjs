@@ -49,6 +49,11 @@ try{
  let result=spawnSync('bash',[scriptPath,candidate],{env:{...env,DEPLOY_TEST_MODE:'preflight'},encoding:'utf8'});
  assert.notEqual(result.status,0);assert(!((await readFile(log,'utf8')).includes('stop')),'failed tests must never stop service');
  assert.equal(run('git',['rev-parse','HEAD'],app),previous);
+ // Missing production mail settings must abort the rollout before stopping service.
+ result=spawnSync('bash',[scriptPath,candidate],{env:{...env,DEPLOY_TEST_MODE:'success'},encoding:'utf8'});
+ assert.notEqual(result.status,0);assert.match(result.stderr,/Email registration is not ready/);
+ assert(!((await readFile(log,'utf8')).includes('stop')));assert.equal(run('git',['rev-parse','HEAD'],app),previous);
+ await writeFile(settings,'PUBLIC_ORIGIN=https://vputipoputka.ru\nEMAIL_AUTH_ENABLED=1\nSMTP_HOST=localhost\nSMTP_USER=fixture\nSMTP_PASSWORD=fixture\nEMAIL_AUTH_SECRET=isolated-test-key-only-never-use-in-production\n');
  result=spawnSync('bash',[scriptPath,candidate],{env:{...env,DEPLOY_TEST_MODE:'rollback'},encoding:'utf8'});
  assert.notEqual(result.status,0,result.stdout+result.stderr);assert.match(result.stdout,/Release failed, restoring/);
  assert.equal(run('git',['rev-parse','HEAD'],app),previous,'failed health rolls back code');
