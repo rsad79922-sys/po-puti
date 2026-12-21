@@ -27,7 +27,7 @@ jobs:
           DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
           PROVIDER: ${{ inputs.provider }}
-          TOKEN: ${{ inputs.provider == 'telegram' && secrets.POPUTI_TELEGRAM_BOT_TOKEN || secrets.POPUTI_MAX_BOT_TOKEN }}
+          TOKEN: ${{ inputs.provider == 'telegram' && secrets.POPUTI_TELEGRAM_BOT_TOKEN || inputs.provider == 'max' && secrets.POPUTI_MAX_BOT_TOKEN || '' }}
         run: |
           set -euo pipefail
           umask 077
@@ -65,6 +65,7 @@ jobs:
           backup=$(mktemp /root/po-puti-pre-mini.XXXXXXXX)
           cp -p po-puti.env "$backup"
           mv "$tmp" po-puti.env
-          if systemctl restart po-puti && node /opt/po-puti/deploy/healthcheck.mjs; then echo LOGIN_INSTALLED; else cp -p "$backup" po-puti.env; systemctl restart po-puti; exit 1; fi
+          healthy(){ for attempt in 1 2 3 4 5; do sleep 2; node /opt/po-puti/deploy/healthcheck.mjs && return 0; done; return 1; }
+          if systemctl restart po-puti && healthy; then echo LOGIN_INSTALLED; else cp -p "$backup" po-puti.env; systemctl restart po-puti; exit 1; fi
           REMOTE
           )' -- $PROVIDER"
