@@ -1,0 +1,70 @@
+name: Configure verified Mini App login
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        required: true
+        type: choice
+        options: [telegram, max]
+permissions:
+  contents: read
+concurrency: po-puti-production
+jobs:
+  setup:
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify provider identity and install login credential
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          PROVIDER: ${{ inputs.provider }}
+          TOKEN: ${{ inputs.provider == 'telegram' && secrets.POPUTI_TELEGRAM_BOT_TOKEN || secrets.POPUTI_MAX_BOT_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/mini-login"
+          trap 'rm -rf "$dir"' EXIT
+          test "$DEPLOY_USER" = root
+          node --input-type=module <<'JS'
+          const {TOKEN:t,PROVIDER:p}=process.env;
+          if(!/^[A-Za-z0-9._:+/=-]{25,512}$/.test(t)||!['telegram','max'].includes(p))process.exit(1);
+          try {
+            const tg=p==='telegram';
+            if(tg&&!/^\d+:[\w-]+$/.test(t))process.exit(1);
+            const res=await fetch(tg?'https://api.telegram.org/bot'+t+'/getMe':'https://platform-api.max.ru/me',{redirect:'error',signal:AbortSignal.timeout(12000),headers:tg?{}:{Authorization:t}});
+            const data=await res.json(),bot=tg?data.result:data;
+            if(!res.ok||!bot?.is_bot||bot.username?.toLowerCase()!==(tg?'poputi_telegram_bot':'se1000013621_bot'))throw Error();
+            console.log('Verified',bot.username);
+          }catch{console.error('Provider identity verification failed');process.exit(1)}
+          JS
+          bash deploy/prepare-ssh.sh "$dir"
+          printf '%s\n' "$TOKEN" | ssh -i "$dir/key" -p "$(cat "$dir/port")" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST" "bash -c '$(cat <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          read -r token
+          cd /etc/po-puti
+          exec 9>/run/lock/po-puti-deploy.lock
+          flock -n 9
+          test -f po-puti.env && test ! -L po-puti.env || exit 1
+          key=TELEGRAM_BOT_TOKEN
+          if [[ $1 == max ]]; then key=MAX_BOT_TOKEN; fi
+          tmp=$(mktemp .mini.XXXXXXXX)
+          trap "rm -f $tmp" EXIT
+          cp -p po-puti.env "$tmp"
+          if grep -q "^$key=" "$tmp"; then echo "Already configured; refusing replacement"; exit 1; fi
+          printf "\n%s=%s\n" "$key" "$token" >> "$tmp"
+          backup=$(mktemp /root/po-puti-pre-mini.XXXXXXXX)
+          cp -p po-puti.env "$backup"
+          mv "$tmp" po-puti.env
+          if systemctl restart po-puti && node /opt/po-puti/deploy/healthcheck.mjs; then echo LOGIN_INSTALLED; else cp -p "$backup" po-puti.env; systemctl restart po-puti; exit 1; fi
+          REMOTE
+          )' -- $PROVIDER"
