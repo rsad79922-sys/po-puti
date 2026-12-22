@@ -54,7 +54,7 @@ jobs:
           ssh -i "$ssh_dir/key" -p "$(cat "$ssh_dir/port")" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module' <<'JS'
           import {readFileSync,existsSync} from 'node:fs';
           import {X509Certificate} from 'node:crypto';
-          for(const [name,path] of [['direct','/etc/po-puti/android-signing'],['rustore','/etc/po-puti/rustore-signing']]){
+          for(const [name,path] of [['direct','/etc/po-puti/android-signing'],['rustore-parent','/etc/po-puti/rustore-signing'],['rustore-original','/etc/po-puti/rustore-signing/ru.vputipoputka.poputi']]){
             let certificateSHA256=null;
             try{certificateSHA256=new X509Certificate(readFileSync(path+'/certificate.pem')).fingerprint256.replaceAll(':','').toLowerCase()}catch{}
             console.log('SIGNING_VAULT_PUBLIC_STATUS',JSON.stringify({name,keyPresent:existsSync(path+'/po-puti-release.p12'),passwordPresent:existsSync(path+'/store-password'),certificateSHA256}));
