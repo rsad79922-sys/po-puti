@@ -23,12 +23,6 @@ jobs:
       version_code: ${{ steps.plan.outputs.version_code }}
       version_name: ${{ steps.plan.outputs.version_name }}
       source_sha: ${{ steps.plan.outputs.source_sha }}
-    env:
-      DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
-      DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
-      DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
-      DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
-      DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -52,6 +46,12 @@ jobs:
           appendFileSync(process.env.GITHUB_OUTPUT,`ready=${ready}\nsha=${sha}\n`);
           JS
       - name: Load only protected release metadata and the previous public APK
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
         if: steps.source.outputs.ready == 'true'
         run: bash deploy/rustore-vps.sh load
       - name: Plan or monitor the owned release through existing API credentials
@@ -63,6 +63,12 @@ jobs:
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
         run: node scripts/rustore-release.mjs plan
       - name: Save observed moderation status atomically
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
         if: success() && steps.source.outputs.ready == 'true'
         run: bash deploy/rustore-vps.sh save
       - name: Stop before rebuilding when the published signing baseline is unavailable
@@ -102,11 +108,6 @@ jobs:
       ANDROID_VERSION_CODE: ${{ needs.plan.outputs.version_code }}
       ANDROID_VERSION_NAME: ${{ needs.plan.outputs.version_name }}
       RUSTORE_SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
-      DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
-      DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
-      DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
-      DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
-      DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -160,6 +161,12 @@ jobs:
           path: out/release-aligned.apk
           retention-days: 7
       - name: Sign using an existing matching key on the pinned VPS
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
         run: |
           export AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           export APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -221,6 +228,12 @@ jobs:
           JS
           node scripts/rustore-release.mjs submit
       - name: Persist the release identifier even if upload or moderation submission failed
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
         if: always()
         run: if [ -s out/rustore/state.json ]; then bash deploy/rustore-vps.sh save; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
