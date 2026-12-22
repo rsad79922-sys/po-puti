@@ -21,6 +21,11 @@ async function main(){
  process.umask(0o077);if(process.getuid()!==0)throw Error('Protected root upload only');
  await privateRegular(script);const key=await publicKey();await privateRegular(authorized);
  const mode=process.argv[2];
+ if(mode==='cleanup'){
+  const current=await readFile(authorized,'utf8');
+  await writeFile(authorized,current.split('\n').filter(line=>!line.includes(key)).join('\n'),{mode:0o600});
+  console.log('ONE_TIME_UPLOAD_KEY_REMOVED');return;
+ }
  if(mode==='install'){
   const text=await readFile(authorized,'utf8');if(text.includes(key))throw Error('Scoped upload key already installed; do not extend its lifetime');
   const until=new Date(Date.now()+20*60*1000).toISOString().replaceAll(/[-:T]/g,'').replace(/\.\d{3}Z$/,'Z');

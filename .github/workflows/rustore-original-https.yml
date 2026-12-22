@@ -1,0 +1,37 @@
+name: Prepare short-lived HTTPS original APK upload directly to owner VPS
+on:
+  push:
+    branches: [ops/rustore-release-validation]
+    paths: [.github/workflows/rustore-original-https.yml]
+permissions:
+  contents: read
+jobs:
+  prepare-private-transfer:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Start exact-content-only HTTPS receiver without changing the site
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          ssh_dir="$RUNNER_TEMP/one-time-upload-admin"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          test "$DEPLOY_USER" = root
+          options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          port="$(cat "$ssh_dir/port")"
+          root=/var/lib/po-puti-rustore-builds
+          scp "${options[@]}" -P "$port" deploy/receive-original-apk-once.mjs deploy/receive-original-apk-https.mjs "$host:$root/"
+          ssh "${options[@]}" -p "$port" "$host" "chmod 0600 '$root/receive-original-apk-once.mjs' '$root/receive-original-apk-https.mjs'; node '$root/receive-original-apk-once.mjs' cleanup; if ss -H -ltn 'sport = :8443' | grep -q .; then echo 'Receiver port occupied; existing service preserved'; exit 1; fi"
+          ssh "${options[@]}" -p "$port" "$host" "nohup timeout 620s node '$root/receive-original-apk-https.mjs' > '$root/original-https.log' 2>&1 < /dev/null &"
+          ssh "${options[@]}" -p "$port" "$host" "for i in 1 2 3 4 5; do curl --fail --silent --resolve vputipoputka.ru:8443:127.0.0.1 https://vputipoputka.ru:8443/status && exit 0; sleep 1; done; cat '$root/original-https.log'; exit 1"
