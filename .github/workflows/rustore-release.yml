@@ -200,6 +200,13 @@ jobs:
           RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
         run: |
+          set -euo pipefail
+          git fetch origin main
+          test "$(git rev-parse origin/main)" = "$RUSTORE_SOURCE_SHA" || { echo '::error::Main advanced during Android testing. A later run will build the new deployed revision.'; exit 1; }
+          node --input-type=module <<'JS'
+          const r=await fetch('https://vputipoputka.ru/api/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
+          const h=await r.json();if(!r.ok||h.ok!==true||h.release!==process.env.RUSTORE_SOURCE_SHA)throw Error('Production backend changed or is unhealthy; no store mutation permitted');
+          JS
           export AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           export APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           node --input-type=module <<'JS'

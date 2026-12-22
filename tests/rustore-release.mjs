@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {generateKeyPairSync,verify} from 'node:crypto';
 import {authentication,RuStoreApi,releasePlan,STORE_PACKAGE,downloadApk} from '../scripts/rustore-api.mjs';
-import {decide,compatible,planRelease,submitRelease,marker} from '../scripts/rustore-release.mjs';
+import {decide,compatible,verifiedEvidence,planRelease,submitRelease,marker} from '../scripts/rustore-release.mjs';
 import {distribution} from '../scripts/android-distribution.mjs';
 const {privateKey,publicKey}=generateKeyPairSync('rsa',{modulusLength:2048});
 const pem=privateKey.export({format:'pem',type:'pkcs8'}),der=privateKey.export({format:'der',type:'pkcs8'}).toString('base64');
@@ -47,6 +47,9 @@ const candidate={...previous,versionCode:12,versionName:build.versionName,apkSHA
 assert(compatible(previous,candidate,build));
 for(const change of [{package:'ru.poputi.app'},{debuggable:true},{singleSigner:false},{certificateSHA256:'f'.repeat(64)},{versionCode:11},{versionName:'0.0.1'}])assert.throws(()=>compatible(previous,{...candidate,...change},build));
 assert.throws(()=>compatible({...previous,versionCode:2},candidate,build));
+const evidence={sourceSha:sha,apkSHA256:candidate.apkSHA256,android15:true,android11:true,upgrade:true};
+assert(verifiedEvidence(evidence,candidate,sha));
+for(const change of [{sourceSha:other},{apkSHA256:'e'.repeat(64)},{android15:false},{android11:false},{upgrade:false},{upgrade:'true'}])assert.throws(()=>verifiedEvidence({...evidence,...change},candidate,sha));
 const {mkdtemp,writeFile,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os');
 const dir=await mkdtemp(tmpdir()+'/rustore-release-');
 try{

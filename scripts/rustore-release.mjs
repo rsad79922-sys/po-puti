@@ -24,6 +24,10 @@ export function compatible(previous,candidate,plan){
  if(previous.versionCode!==plan.active.versionCode||candidate.versionCode!==plan.versionCode||candidate.versionCode<plan.nextVersionCode||candidate.versionName!==plan.versionName)throw Error('Release version does not match the live RuStore plan');
  return true;
 }
+export function verifiedEvidence(report,candidate,sha){
+ if(!/^[a-f0-9]{40}$/.test(sha||'')||report?.sourceSha!==sha||report.apkSHA256!==candidate.apkSHA256||report.android15!==true||report.android11!==true||report.upgrade!==true)throw Error('Signed APK lacks successful emulator/upgrade checks for these exact bytes and source');
+ return true;
+}
 export async function planRelease({api=new RuStoreApi(),state=null,sha=process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA}={}){
  const plan=releasePlan(await api.versions());
  const decision=decide(plan,state,sha);
@@ -66,7 +70,7 @@ async function main(){
   if(plan.sourceSha!==(process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA))throw Error('Build source no longer matches release plan');
   const previous=await inspectApk(resolve(directory,'published.apk')),candidate=await inspectApk('out/po-puti-release.apk');
   const report=JSON.parse(await readFile('out/android-release-tests.json','utf8'));
-  if(report.sourceSha!==plan.sourceSha||report.apkSHA256!==candidate.apkSHA256||!report.android15||!report.android11||!report.upgrade)throw Error('Signed APK lacks successful emulator/upgrade checks');
+  verifiedEvidence(report,candidate,plan.sourceSha);
   const state=await submitRelease({plan,previous,candidate,apk:'out/po-puti-release.apk',save});
   console.log('RUSTORE_SUBMITTED '+JSON.stringify(state));
  }else throw Error('Usage: rustore-release.mjs plan|submit');
