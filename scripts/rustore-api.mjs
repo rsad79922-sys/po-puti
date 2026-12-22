@@ -35,17 +35,17 @@ export class RuStoreApi {
    const reason=safeCodes.includes(error.cause?.code)?error.cause.code:'NETWORK_OR_TLS';
    throw Error('RuStore API connection failed: '+reason+' (response and credentials suppressed)');
   }
-  if(response.status===429&&rateRetry===0){
+  let data;try{const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>8*1024*1024)throw Error();chunks.push(chunk)}data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('RuStore API returned an invalid response')}
+  const moderationQuota=typeof data.message==='string'&&/одновременно модерируемых/i.test(data.message);
+  if(response.status===429&&rateRetry===0&&!moderationQuota){
    const header=response.headers.get('retry-after');
    const delay=header&&/^\d+$/.test(header)?Number(header)*1000:header&&Number.isFinite(Date.parse(header))?Math.max(0,Date.parse(header)-Date.now()):10000;
    if(Number.isFinite(delay)&&delay<=300000){
-    await response.body?.cancel();
     console.log('RUSTORE_RATE_LIMIT_RETRY '+method+' '+path+' delayMs='+Math.max(1000,delay));
     await this.sleep(Math.max(1000,delay));
     return this.request(path,{method,body,authenticated,rateRetry:1});
    }
   }
-  let data;try{const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>8*1024*1024)throw Error();chunks.push(chunk)}data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('RuStore API returned an invalid response')}
   if(!response.ok||data.code!=='OK'){
    const code=/^[A-Z_]{1,64}$/.test(data?.code||'')?data.code:'REJECTED';
    let hint='';

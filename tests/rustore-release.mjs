@@ -27,6 +27,8 @@ assert.equal(await rateLimited.request('/public/v1/demo',{method:'POST',authenti
 assert.equal(limitedCalls,2);assert.deepEqual(delays,[2000]);
 let alwaysLimited=0;const exhausted=new RuStoreApi({sleep:async()=>{},fetcher:async()=>{alwaysLimited++;return Response.json({code:'ERROR'},{status:429})}});
 await assert.rejects(exhausted.request('/public/v1/demo',{authenticated:false}),/HTTP 429/);assert.equal(alwaysLimited,2,'Only one retry after an explicit HTTP 429; no network-error retry');
+let quotaCalls=0;const quotaClient=new RuStoreApi({sleep:async()=>{throw Error('Must not immediately retry a moderation-slot quota')},fetcher:async()=>{quotaCalls++;return Response.json({code:'ERROR',message:'Превышен лимит одновременно модерируемых приложений. Дождитесь завершения модерации.'},{status:429})}});
+await assert.rejects(quotaClient.request('/public/v1/demo',{authenticated:false}),/HTTP 429/);assert.equal(quotaCalls,1);
 await assert.rejects(client.request('/public/x?redirect=https://attacker.invalid'));
 for(const url of ['http://static.rustore.ru/a.apk','https://rustore.ru.evil.invalid/a.apk','https://user:pass@static.rustore.ru/a.apk','https://127.0.0.1/a.apk'])await assert.rejects(downloadApk(url,'/never-written'));
 const sha='a'.repeat(40),other='b'.repeat(40),cert='c'.repeat(64);

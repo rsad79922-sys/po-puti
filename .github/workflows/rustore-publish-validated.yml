@@ -72,7 +72,12 @@ jobs:
           scp "${options[@]}" -P "$port" "$host:$evidence/official-active.apk" out/rustore/published.apk
           for name in android-release-tests.json android15.txt android11.txt upgrade.txt; do scp "${options[@]}" -P "$port" "$host:$evidence/$name" "out/$name"; done
           stage="$root/run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          ssh "${options[@]}" -p "$port" "$host" "umask 077; install -d -m 0700 '$stage'; install -m 0600 '$root/run-51113528548-1/po-puti-release.apk' '$stage/po-puti-release.apk'"
+          ssh "${options[@]}" -p "$port" "$host" "umask 077; install -d -m 0700 '$stage'; if test ! -f '$stage/po-puti-release.apk'; then ln '$root/run-51113528548-1/po-puti-release.apk' '$stage/po-puti-release.apk'; fi"
+      - name: Wait for an existing account moderation without cancelling other submissions
+        env:
+          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
+          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+        run: node scripts/rustore-quota-preflight.mjs
       - name: Submit only this verified update; request automatic publication after approval
         # Resume the same owned uploaded versionId; API uploads become visible after commit.
         env:
