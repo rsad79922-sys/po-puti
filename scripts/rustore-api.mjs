@@ -81,6 +81,9 @@ export async function inspectStore({directory='out/rustore',api=new RuStoreApi()
  if(!app)throw Error('The API key cannot access the published package '+STORE_PACKAGE);
  const plan=releasePlan(await api.versions(),{sourceSha});
  const detail=await api.detail(plan.active.versionId);
+ await writeFile(resolve(directory,'inspection.json'),JSON.stringify({...plan,appId:app.appId,signatureVerified:false},null,2)+'\n');
+ console.log('RUSTORE_PUBLIC_VERSION_PLAN '+JSON.stringify({...plan,appId:app.appId}));
+ console.log('RUSTORE_DETAIL_SCHEMA '+JSON.stringify({fields:Object.keys(detail||{}),files:(detail.fileUids||[]).map(f=>({type:f.type,hasUrl:!!f.fileUrl,fields:Object.keys(f)})),packages:(detail.packages||[]).map(p=>({fields:Object.keys(p),versionCode:p.verCode,versionName:p.verName}))}));
  const files=(detail.fileUids||[]).filter(f=>f.type==='APK'&&f.fileUrl);
  if(!files.length)throw Error('Active version exposes no downloadable APK; signing compatibility cannot yet be verified');
  const apk=resolve(directory,'published.apk');await downloadApk(files[0].fileUrl,apk);
