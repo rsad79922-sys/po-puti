@@ -1,0 +1,36 @@
+name: Prepare one-time original APK upload directly to owner VPS
+on:
+  push:
+    branches: [ops/rustore-release-validation]
+    paths: [.github/workflows/rustore-original-transfer.yml]
+permissions:
+  contents: read
+jobs:
+  prepare-private-transfer:
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install an expiring forced-command key for one exact APK only
+        env:
+          DEPLOY_HOST: ${{ secrets.POPUTI_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.POPUTI_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.POPUTI_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.POPUTI_DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.POPUTI_DEPLOY_PORT }}
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          ssh_dir="$RUNNER_TEMP/one-time-upload-admin"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          bash deploy/prepare-ssh.sh "$ssh_dir"
+          test "$DEPLOY_USER" = root
+          options=(-i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12)
+          host="$DEPLOY_USER@$DEPLOY_HOST"
+          port="$(cat "$ssh_dir/port")"
+          root=/var/lib/po-puti-rustore-builds
+          ssh "${options[@]}" -p "$port" "$host" "umask 077; install -d -m 0700 '$root'"
+          scp "${options[@]}" -P "$port" deploy/receive-original-apk-once.mjs deploy/original-upload-public-key.txt "$host:$root/"
+          ssh "${options[@]}" -p "$port" "$host" "chmod 0600 '$root/receive-original-apk-once.mjs' '$root/original-upload-public-key.txt'; node '$root/receive-original-apk-once.mjs' install"
