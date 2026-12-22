@@ -6,7 +6,7 @@ import {pathToFileURL} from 'node:url';
 import {inspectApk} from './inspect-android-apk.mjs';
 
 export const STORE_PACKAGE='ru.vputipoputka.poputi';
-export const API_ORIGIN='https://public-api-m.rustore.ru';
+export const API_ORIGIN='https://public-api.rustore.ru';
 export function authentication(keyId,privateKey,timestamp=new Date().toISOString()){
  if(!/^[A-Za-z0-9_-]{1,200}$/.test(keyId||''))throw Error('RUSTORE_KEY_ID is missing or invalid');
  let key;try{
@@ -17,8 +17,9 @@ export function authentication(keyId,privateKey,timestamp=new Date().toISOString
  return {keyId,timestamp,signature:sign('RSA-SHA512',Buffer.from(keyId+timestamp),key).toString('base64')};
 }
 export class RuStoreApi {
- constructor({keyId=process.env.RUSTORE_KEY_ID,privateKey=process.env.RUSTORE_PRIVATE_KEY,fetcher=fetch,now=()=>Date.now()}={}){
-  Object.assign(this,{keyId,privateKey,fetcher,now});this.token=null;this.expires=0;
+ constructor({keyId=process.env.RUSTORE_KEY_ID,privateKey=process.env.RUSTORE_PRIVATE_KEY,origin=process.env.RUSTORE_API_ORIGIN||API_ORIGIN,fetcher=fetch,now=()=>Date.now()}={}){
+  if(!['https://public-api.rustore.ru','https://public-api-m.rustore.ru'].includes(origin))throw Error('Unapproved RuStore API origin');
+  Object.assign(this,{keyId,privateKey,origin,fetcher,now});this.token=null;this.expires=0;
  }
  async request(path,{method='GET',body,authenticated=true}={}){
   if(!/^\/public\/[A-Za-z0-9/?=&._-]+$/.test(path))throw Error('Invalid RuStore API path');
@@ -27,7 +28,7 @@ export class RuStoreApi {
    if(typeof auth?.jwe!=='string'||!auth.jwe||auth.jwe.length>32000)throw Error('RuStore returned no authentication token');
    this.token=auth.jwe;this.expires=this.now()+Math.min(750,Number(auth.ttl)||750)*1000;
   }
-  let response;try{response=await this.fetcher(API_ORIGIN+path,{method,headers:{...(authenticated?{'Public-Token':this.token}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(180000)})}catch(error){
+  let response;try{response=await this.fetcher(this.origin+path,{method,headers:{...(authenticated?{'Public-Token':this.token}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(180000)})}catch(error){
    const safeCodes=['ENOTFOUND','ECONNREFUSED','ECONNRESET','EAI_AGAIN','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE'];
    const reason=safeCodes.includes(error.cause?.code)?error.cause.code:'NETWORK_OR_TLS';
    throw Error('RuStore API connection failed: '+reason+' (response and credentials suppressed)');
