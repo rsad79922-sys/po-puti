@@ -33,6 +33,7 @@ elif [[ "$mode" = sign ]]; then
   for file in po-puti-release.apk signed-test.apk certificate.pem; do scp "${options[@]}" -P "$port" "$host:$stage/$file" "out/$file"; done
 else
   test -s out/rustore/state.json
+  if node -e 'const s=JSON.parse(require("fs").readFileSync("out/rustore/state.json","utf8"));process.exit(s===null?0:1)'; then exit 0; fi
   # Atomic metadata checkpoint. The helper also advances the public baseline only
   # after the API reports this exact tested release ACTIVE.
   ssh "${options[@]}" -p "$port" "$host" 'umask 077; install -d -m 0700 /var/lib/po-puti-rustore'
