@@ -145,7 +145,10 @@ public class SharedUiSmokeTest {
         AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
         if(root==null)return null;
         if(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().equals(String.valueOf(root.getPackageName())))return root;
-        if("android".equals(String.valueOf(root.getPackageName()))&&findExactText(root,"Pixel Launcher isn't responding")!=null) {
+        // Disposable Google emulator images can show stock-app ANRs over the
+        // target. Dismiss only these known background apps, never По пути's ANR.
+        boolean stockAnr=findExactText(root,"Pixel Launcher isn't responding")!=null||findExactText(root,"Messages isn't responding")!=null||findExactText(root,"Messaging isn't responding")!=null;
+        if("android".equals(String.valueOf(root.getPackageName()))&&stockAnr) {
             AccessibilityNodeInfo close=findExactText(root,"Close app");
             if(close!=null)close.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         }
