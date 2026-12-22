@@ -23,36 +23,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Installs/runs the actual signed release. Only a new test-owned account is
- * created, then self-erased with its own password/token. Never touches an
- * existing account or publishes fake rides. Credentials never enter JS source,
- * adb arguments, assertions, reports, screenshots or console output. */
+/** Actual non-debuggable APK UI against an isolated HTTPS backend and SMTP sink.
+ * Production API origin remains configured; test APK alone redirects fetches. */
 @RunWith(AndroidJUnit4.class)
 public class SignedReleaseFlowTest {
-    private static final String API="https://vputipoputka.ru/api";
-    public static final class TestCredentials {
-        private final String username,password;
-        TestCredentials(String username,String password){this.username=username;this.password=password;}
-        @JavascriptInterface public String username(){return username;}
-        @JavascriptInterface public String password(){return password;}
-    }
-    private static JSONObject request(String path,JSONObject body,String token) throws Exception {
-        HttpsURLConnection connection=(HttpsURLConnection)new URL(API+path).openConnection();
-        connection.setConnectTimeout(20000);connection.setReadTimeout(30000);connection.setRequestMethod("POST");
-        connection.setRequestProperty("Content-Type","application/json");
-        if(token!=null)connection.setRequestProperty("Authorization","Bearer "+token);
-        connection.setDoOutput(true);
-        try{
-            try(java.io.OutputStream output=connection.getOutputStream()){output.write(body.toString().getBytes(StandardCharsets.UTF_8));}
-            int code=connection.getResponseCode();
-            if(code!=200)throw new AssertionError("Test-owned account API operation failed: "+path+" HTTP "+code);
-            try(java.io.InputStream input=connection.getInputStream()){
-                java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;
-                while((count=input.read(buffer))!=-1){if(bytes.size()+count>1048576)throw new AssertionError("Unexpected API response size");bytes.write(buffer,0,count);}
-                return new JSONObject(bytes.toString("UTF-8"));
-            }
-        }finally{connection.disconnect();}
-    }
     private static String evaluate(ActivityScenario<MainActivity> scenario,String script) throws Exception {
         CountDownLatch done=new CountDownLatch(1);AtomicReference<String> value=new AtomicReference<>("null");
         scenario.onActivity(activity->activity.getBridge().getWebView().evaluateJavascript(script,result->{value.set(result);done.countDown();}));
@@ -88,47 +62,60 @@ public class SignedReleaseFlowTest {
         }
         fail("Native search form must become visible and interactive");
     }
-    @Test public void signedReleaseInstallsLaunchesLogsInAndSearchesProduction() throws Exception {
+    @Test public void signedReleaseEmailConfirmationLoginRecoveryAndSearch() throws Exception {
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertEquals("ru.poputi.app",context.getPackageName());
+        assertEquals(InstrumentationRegistry.getArguments().getString("expectedPackage","ru.poputi.app"),context.getPackageName());
         LauncherIconAssertions.assertOwnerBrand(context);
-        assertEquals("Release must not be debuggable",0,context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE);
+        boolean expectedDebug=Boolean.parseBoolean(InstrumentationRegistry.getArguments().getString("expectedDebug","false"));
+        assertEquals("APK debug state must match the selected variant",expectedDebug,(context.getApplicationInfo().flags&ApplicationInfo.FLAG_DEBUGGABLE)!=0);
         int expected=Integer.parseInt(InstrumentationRegistry.getArguments().getString("expectedVersionCode","4"));
         assertEquals(expected,context.getPackageManager().getPackageInfo(context.getPackageName(),0).versionCode);
-        String username="qa_android_"+UUID.randomUUID().toString().replace("-","").substring(0,16),password=UUID.randomUUID().toString().replace("-","")+UUID.randomUUID().toString().replace("-","");
-        String cleanupToken=null;
-        ActivityScenario<MainActivity> scenario=null;
+        String email="android_"+UUID.randomUUID().toString().replace("-","")+"@example.test";
+        String password="android-isolated-password", nextPassword="android-isolated-updated";
+        ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class);
         try{
-            // Establish a healthy Activity before creating a production QA account.
-            scenario=ActivityScenario.launch(MainActivity.class);
-            JSONObject registration=request("/register",new JSONObject().put("username",username).put("password",password).put("clientVersion",5).put("termsAccepted",true),null);
-            cleanupToken=registration.getString("token");String testUserId=registration.getJSONObject("user").getString("id");
-            final TestCredentials credentials=new TestCredentials(username,password);
-            scenario.onActivity(activity->{WebView web=activity.getBridge().getWebView();web.addJavascriptInterface(credentials,"__PoPutiReleaseTestCredentials");web.reload();});
-            await(scenario,"!!document.getElementById('reg-username')&&typeof window.__PoPutiReleaseTestCredentials==='object'","Signed release login screen must load");
+            final IsolatedApiBridge fixture=new IsolatedApiBridge();
+            await(scenario,"!!document.getElementById('reg-username')","Packaged login must load");
+            scenario.onActivity(activity->{activity.getBridge().getWebView().addJavascriptInterface(fixture,"__PoPutiIsolatedApi");activity.getBridge().getWebView().reload();});
+            await(scenario,"!!document.getElementById('reg-username')&&typeof window.__PoPutiIsolatedApi==='object'","Test-only bridge must attach after reload");
+            assertEquals("true",evaluate(scenario,IsolatedApiBridge.INSTALL));
             assertEquals("true",evaluate(scenario,"SERVER_BASE==='https://vputipoputka.ru'&&nativePlatform()&&!androidBrowserDownloadEligible()&&!document.querySelector('.android-download-banner')"));
-            evaluate(scenario,"(()=>{const c=window.__PoPutiReleaseTestCredentials;document.getElementById('reg-username').value=c.username();document.getElementById('reg-password').value=c.password();document.getElementById('login-form').requestSubmit();return true})()");
-            await(scenario,"!!db.currentUserId&&db.currentUserId==="+JSONObject.quote(testUserId),"Actual production login must succeed");
-            scenario.onActivity(activity->activity.getBridge().getWebView().removeJavascriptInterface("__PoPutiReleaseTestCredentials"));
+            await(scenario,"emailAuthAvailable===true","Isolated email authentication must be ready");
+            evaluate(scenario,"(()=>{navigate('/email-register');return true})()");
+            await(scenario,"!!document.getElementById('email-auth-form')","Email signup form must render");
+            evaluate(scenario,"(()=>{const f=document.getElementById('email-auth-form');f.elements.namedItem('email').value="+JSONObject.quote(email)+";f.elements.namedItem('name').value='Android test';f.elements.namedItem('phone').value='+79000000001';f.elements.namedItem('password').value="+JSONObject.quote(password)+";f.elements.namedItem('confirmPassword').value="+JSONObject.quote(password)+";f.elements.namedItem('terms').checked=true;f.requestSubmit();return true})()");
+            await(scenario,"!!document.querySelector('#email-auth-form [name=code]')","Confirmation code form must render");
+            evaluate(scenario,"(()=>{const f=document.getElementById('email-auth-form');f.elements.namedItem('code').value=window.__PoPutiIsolatedApi.mail("+JSONObject.quote(email)+");f.requestSubmit();return true})()");
+            await(scenario,"!!document.getElementById('login-form')","Confirmed signup must require explicit login");
+            evaluate(scenario,"(()=>{document.getElementById('reg-username').value="+JSONObject.quote(email)+";document.getElementById('reg-password').value="+JSONObject.quote(password)+";document.getElementById('login-form').requestSubmit();return true})()");
+            await(scenario,"!!db.currentUserId&&!!accessToken","Native email login must succeed");
+            evaluate(scenario,"(()=>{window.__originalUserId=db.currentUserId;clearRemoteSession();navigate('/email-reset');return true})()");
+            await(scenario,"!!document.getElementById('email-auth-form')","Recovery form must render");
+            evaluate(scenario,"(()=>{const f=document.getElementById('email-auth-form');f.elements.namedItem('email').value="+JSONObject.quote(email)+";f.requestSubmit();return true})()");
+            await(scenario,"!!document.querySelector('#email-auth-form [name=code]')","Recovery code form must render");
+            evaluate(scenario,"(()=>{const f=document.getElementById('email-auth-form');f.elements.namedItem('code').value=window.__PoPutiIsolatedApi.mail("+JSONObject.quote(email)+");f.elements.namedItem('password').value="+JSONObject.quote(nextPassword)+";f.elements.namedItem('confirmPassword').value="+JSONObject.quote(nextPassword)+";f.requestSubmit();return true})()");
+            await(scenario,"!!document.getElementById('login-form')","Password recovery must finish");
+            evaluate(scenario,"(()=>{document.getElementById('reg-username').value="+JSONObject.quote(email)+";document.getElementById('reg-password').value="+JSONObject.quote(nextPassword)+";document.getElementById('login-form').requestSubmit();return true})()");
+            await(scenario,"!!db.currentUserId&&db.currentUserId===window.__originalUserId","Recovery must preserve the same account");
             await(scenario,"typeof nativeSearchVisible!=='undefined'&&nativeSearchVisible===true","Native Android search must open after login");
             awaitNativeSearch(scenario);
             evaluate(scenario,"(()=>{window.__releaseSearchSucceeded=false;const original=window.fetch;window.fetch=async function(input,options){const response=await original.call(this,input,options);const u=new URL(typeof input==='string'?input:input.url,location.href);if(u.pathname==='/api/search'&&u.searchParams.get('type')==='private'&&u.searchParams.get('from')==='Москва'&&u.searchParams.get('to')==='Тверь'){const data=await response.clone().json();window.__releaseSearchSucceeded=response.ok&&Array.isArray(data.private?.items);}return response};return true})()");
             String date=LocalDate.now().plusDays(2).toString();
+            evaluate(scenario,"(()=>{db.search.date="+JSONObject.quote(date)+";featureState.filter='private';syncNativeSearch().then(()=>window.__fixtureSearchReady=true);return true})()");
+            await(scenario,"window.__fixtureSearchReady===true","Native route state must synchronize");
             scenario.onActivity(activity->{
                 View root=activity.findViewById(android.R.id.content).findViewWithTag("po-puti-native-search");
                 assertNotNull("Native search layout must be present",root);
                 EditText from=input(root,"Откуда"),to=input(root,"Куда"),when=input(root,"Выберите дату");Button find=button(root,"Найти поездку");
                 assertNotNull(from);assertNotNull(to);assertNotNull(when);assertNotNull(find);
-                from.setText("Москва");to.setText("Тверь");when.setText(date);assertTrue(find.performClick());
+                assertFalse("Display date must not expose ISO separators",when.getText().toString().contains("-"));
+                from.setText("Москва");to.setText("Тверь");assertTrue(find.performClick());
             });
-            await(scenario,"window.__releaseSearchSucceeded===true&&db.search.from==='Москва'&&db.search.to==='Тверь'&&Array.isArray(featureState.private)","Native search must receive real authenticated private-ride results");
+            await(scenario,"window.__releaseSearchSucceeded===true&&db.search.from==='Москва'&&db.search.to==='Тверь'&&Array.isArray(featureState.private)","Native search must receive authenticated isolated-backend results");
             assertEquals("true",evaluate(scenario,"!serverError&&!!accessToken&&nativeSearchVisible===true"));
         }finally{
-            try{
-                if(cleanupToken!=null){JSONObject erased=request("/account/delete",new JSONObject().put("confirmation","DELETE_MY_ACCOUNT").put("password",password),cleanupToken);assertEquals("Only the test-owned account must be anonymized","anonymized",erased.getString("status"));}
-            }finally{
-                if(scenario!=null){try{evaluate(scenario,"(()=>{clearRemoteSession();navigate('/login');return true})()");}finally{scenario.close();}}
-            }
+            try{evaluate(scenario,"(()=>{clearRemoteSession();navigate('/login');return true})()");}
+            finally{scenario.onActivity(activity->activity.getBridge().getWebView().removeJavascriptInterface("__PoPutiIsolatedApi"));scenario.close();}
         }
     }
 }

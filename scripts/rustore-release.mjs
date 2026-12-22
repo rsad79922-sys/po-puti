@@ -1,0 +1,74 @@
+import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {RuStoreApi,STORE_PACKAGE,releasePlan} from './rustore-api.mjs';
+import {inspectApk} from './inspect-android-apk.mjs';
+const pending=new Set(['DRAFT','AUTO_CHECK','MODERATION','TAKEN_FOR_MODERATION','READY_FOR_PUBLICATION','PARTIAL_ACTIVE']);
+export const marker=sha=>'PoPuti CI '+sha;
+export function decide(plan,state,sha){
+ if(!/^[a-f0-9]{40}$/.test(sha||''))throw Error('Release source must be a full Git commit');
+ if(state){
+  if(state.schema!==1||state.package!==STORE_PACKAGE||!Number.isSafeInteger(state.versionCode)||!/^[a-f0-9]{40}$/.test(state.sourceSha||''))throw Error('Invalid durable RuStore release state; preserved for review');
+  const own=plan.versions.find(v=>String(v.versionId)===String(state.versionId));
+  if(!own)throw Error('Tracked release is missing from RuStore; refusing another draft');
+  if(own.versionCode!==state.versionCode)throw Error('Tracked release version changed');
+  if(pending.has(own.status))return {action:'wait',status:own.status,versionId:own.versionId};
+  if(['ACTIVE','PREVIOUS_ACTIVE','ARCHIVED'].includes(own.status)&&state.sourceSha===sha)return {action:'current',status:own.status,versionId:own.versionId};
+  if(['REJECTED_BY_MODERATOR','AUTO_CHECK_FAILED'].includes(own.status)&&state.sourceSha===sha)throw Error('This commit was rejected by RuStore; fix the reported issue before another release');
+ }
+ if(plan.versions.some(v=>pending.has(v.status)))return {action:'wait',status:'EXISTING_CONSOLE_VERSION'};
+ return {action:'build',versionCode:plan.nextVersionCode,versionName:'1.4.'+plan.nextVersionCode,sourceSha:sha};
+}
+export function compatible(previous,candidate,plan){
+ if(previous.package!==STORE_PACKAGE||candidate.package!==STORE_PACKAGE||previous.debuggable||candidate.debuggable||!previous.singleSigner||!candidate.singleSigner||candidate.certificateSHA256!==previous.certificateSHA256)throw Error('Published package/signature compatibility failed; no upload permitted');
+ if(previous.versionCode!==plan.active.versionCode||candidate.versionCode!==plan.versionCode||candidate.versionCode<plan.nextVersionCode||candidate.versionName!==plan.versionName)throw Error('Release version does not match the live RuStore plan');
+ return true;
+}
+export async function planRelease({api=new RuStoreApi(),state=null,sha=process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA}={}){
+ const plan=releasePlan(await api.versions());
+ const decision=decide(plan,state,sha);
+ if(state){
+  const detail=await api.detail(state.versionId);
+  if(!String(detail.moderInfo||'').startsWith(marker(state.sourceSha)))throw Error('Tracked version is not owned by this release automation');
+ }
+ return {...plan,...decision};
+}
+export async function submitRelease({api=new RuStoreApi(),plan,previous,candidate,apk,save}={}){
+ if(plan.action!=='build')throw Error('There is no approved build plan');
+ compatible(previous,candidate,plan);
+ const fresh=releasePlan(await api.versions());
+ if(fresh.nextVersionCode!==plan.versionCode||fresh.active.versionId!==plan.active.versionId||fresh.versions.some(v=>pending.has(v.status)))throw Error('RuStore changed while tests were running; refusing stale release');
+ const payload={publishType:'INSTANTLY',partialValue:100,whatsNew:'Обновлены вход по электронной почте, подтверждение адреса, восстановление пароля и поиск поездок. Синхронизированы функции веб-приложения и Android.',moderInfo:marker(plan.sourceSha)+' Проверены email, вход, поиск и обновление с сохранением данных.'};
+ // Omitted listing/privacy/contact fields inherit the current published version.
+ const id=await api.request(`/public/v1/application/${STORE_PACKAGE}/version`,{method:'POST',body:payload});
+ if(!/^\d+$/.test(String(id)))throw Error('Created draft has no valid identifier; inspect Console before retrying');
+ const state={schema:1,package:STORE_PACKAGE,sourceSha:plan.sourceSha,versionId:id,versionCode:candidate.versionCode,versionName:candidate.versionName,certificateSHA256:candidate.certificateSHA256,apkSHA256:candidate.apkSHA256,runId:process.env.GITHUB_RUN_ID||'',attempt:process.env.GITHUB_RUN_ATTEMPT||'',status:'DRAFT',phase:'created',tested:true};
+ await save(state);
+ const form=new FormData();form.set('file',new File([await readFile(apk)],'po-puti-release.apk',{type:'application/vnd.android.package-archive'}));
+ await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${id}/apk?isMainApk=true&servicesType=Unknown`,{method:'POST',body:form});
+ state.phase='uploaded';await save(state);
+ await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${id}/commit?priorityUpdate=0`,{method:'POST'});
+ state.phase='submitted';state.status='AUTO_CHECK';await save(state);return state;
+}
+const directory='out/rustore',statePath=resolve(directory,'state.json');
+async function localState(){try{return JSON.parse(await readFile(statePath,'utf8'))}catch(error){if(error.code==='ENOENT')return null;throw Error('Invalid local release state')}}
+async function save(state){await writeFile(statePath,JSON.stringify(state,null,2)+'\n',{mode:0o600})}
+async function main(){
+ await mkdir(directory,{recursive:true});const command=process.argv[2];
+ if(command==='plan'){
+  const state=await localState(),plan=await planRelease({state});
+  if(state&&plan.versionId){state.status=plan.status;await save(state)}
+  await writeFile(resolve(directory,'plan.json'),JSON.stringify(plan,null,2)+'\n');
+  console.log('RUSTORE_RELEASE_PLAN '+JSON.stringify(plan));
+  if(process.env.GITHUB_OUTPUT)await writeFile(process.env.GITHUB_OUTPUT,`action=${plan.action}\nversion_code=${plan.versionCode||''}\nversion_name=${plan.versionName||''}\nsource_sha=${process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA}\n`,{flag:'a'});
+ }else if(command==='submit'){
+  const plan=JSON.parse(await readFile(resolve(directory,'plan.json'),'utf8'));
+  if(plan.sourceSha!==(process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA))throw Error('Build source no longer matches release plan');
+  const previous=await inspectApk(resolve(directory,'published.apk')),candidate=await inspectApk('out/po-puti-release.apk');
+  const report=JSON.parse(await readFile('out/android-release-tests.json','utf8'));
+  if(report.sourceSha!==plan.sourceSha||report.apkSHA256!==candidate.apkSHA256||!report.android15||!report.android11||!report.upgrade)throw Error('Signed APK lacks successful emulator/upgrade checks');
+  const state=await submitRelease({plan,previous,candidate,apk:'out/po-puti-release.apk',save});
+  console.log('RUSTORE_SUBMITTED '+JSON.stringify(state));
+ }else throw Error('Usage: rustore-release.mjs plan|submit');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{await main()}catch(error){console.error('RUSTORE_RELEASE_BLOCKED: '+error.message);process.exitCode=1}

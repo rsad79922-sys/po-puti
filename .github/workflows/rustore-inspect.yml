@@ -60,6 +60,7 @@ jobs:
             console.log('SIGNING_VAULT_PUBLIC_STATUS',JSON.stringify({name,keyPresent:existsSync(path+'/po-puti-release.p12'),passwordPresent:existsSync(path+'/store-password'),certificateSHA256}));
           }
           JS
+          ssh -i "$ssh_dir/key" -p "$(cat "$ssh_dir/port")" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" -o ConnectTimeout=12 "$DEPLOY_USER@$DEPLOY_HOST" 'node --input-type=module - /etc/po-puti/po-puti.env' < scripts/probe-core-integrations.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

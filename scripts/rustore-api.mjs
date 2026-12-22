@@ -1,6 +1,6 @@
 // Console authentication keys are NOT Android signing keys. No credential logging.
 import {createPrivateKey,sign} from 'node:crypto';
-import {readFile,writeFile,mkdir} from 'node:fs/promises';
+import {writeFile,mkdir} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {inspectApk} from './inspect-android-apk.mjs';
@@ -33,7 +33,7 @@ export class RuStoreApi {
    const reason=safeCodes.includes(error.cause?.code)?error.cause.code:'NETWORK_OR_TLS';
    throw Error('RuStore API connection failed: '+reason+' (response and credentials suppressed)');
   }
-  let data;try{const text=await response.text();if(text.length>8*1024*1024)throw Error();data=JSON.parse(text)}catch{throw Error('RuStore API returned an invalid response')}
+  let data;try{const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>8*1024*1024)throw Error();chunks.push(chunk)}data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('RuStore API returned an invalid response')}
   if(!response.ok||data.code!=='OK'){
    const code=/^[A-Z_]{1,64}$/.test(data?.code||'')?data.code:'REJECTED';
    throw Error('RuStore API HTTP '+response.status+' '+code+' (provider details suppressed)');
@@ -57,6 +57,7 @@ export function releasePlan(versions,{minimumCode=11,sourceSha}={}){
  const records=versions.map(v=>{
   const code=Number(v.versionCode);
   if(!Number.isSafeInteger(code)||code<1||code>=2100000000||!/^\d+$/.test(String(v.versionId)))throw Error('RuStore version identity is invalid');
+  if(!['ACTIVE','PARTIAL_ACTIVE','READY_FOR_PUBLICATION','PREVIOUS_ACTIVE','ARCHIVED','REJECTED_BY_MODERATOR','TAKEN_FOR_MODERATION','MODERATION','AUTO_CHECK','AUTO_CHECK_FAILED','DRAFT'].includes(v.versionStatus))throw Error('Unknown RuStore status; release requires review');
   return {versionId:v.versionId,versionCode:code,versionName:String(v.versionName||''),status:String(v.versionStatus||''),publishType:String(v.publishType||'')};
  });
  const active=records.filter(v=>['ACTIVE','PARTIAL_ACTIVE'].includes(v.status)).sort((a,b)=>b.versionCode-a.versionCode)[0];
@@ -83,9 +84,8 @@ export async function inspectStore({directory='out/rustore',api=new RuStoreApi()
  const detail=await api.detail(plan.active.versionId);
  await writeFile(resolve(directory,'inspection.json'),JSON.stringify({...plan,appId:app.appId,signatureVerified:false},null,2)+'\n');
  console.log('RUSTORE_PUBLIC_VERSION_PLAN '+JSON.stringify({...plan,appId:app.appId}));
- console.log('RUSTORE_DETAIL_SCHEMA '+JSON.stringify({fields:Object.keys(detail||{}),files:(detail.fileUids||[]).map(f=>({type:f.type,hasUrl:!!f.fileUrl,fields:Object.keys(f)})),packages:(detail.packages||[]).map(p=>({fields:Object.keys(p),versionCode:p.verCode,versionName:p.verName}))}));
  const files=(detail.fileUids||[]).filter(f=>f.type==='APK'&&f.fileUrl);
- if(!files.length)throw Error('Active version exposes no downloadable APK; signing compatibility cannot yet be verified');
+ if(!files.length){console.log('::warning::RuStore metadata access verified, but the API exposes no published APK. Signature remains unverified; release signing/upload stays blocked until a protected baseline APK is supplied.');return {...plan,appId:app.appId,signatureVerified:false}}
  const apk=resolve(directory,'published.apk');await downloadApk(files[0].fileUrl,apk);
  const published=await inspectApk(apk);
  if(published.package!==STORE_PACKAGE||published.versionCode!==plan.active.versionCode||!published.singleSigner||published.debuggable)throw Error('Published APK identity does not match the active RuStore version');

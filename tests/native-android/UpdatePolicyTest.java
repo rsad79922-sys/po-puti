@@ -6,6 +6,8 @@ public class UpdatePolicyTest {
  private final String cert=new String(new char[64]).replace('\0','a'),digest=new String(new char[64]).replace('\0','b');
  private boolean available(long installed,String signer,String pkg,long code,String url){return PoPutiUpdatePolicy.available(installed,signer,pkg,code,"1.3.0",cert,digest,100,url);}
  @Test public void onlyNewerSameIdentityReleasesAreOffered(){
+  assertTrue(PoPutiUpdatePolicy.directPackage("ru.poputi.app"));
+  assertFalse(PoPutiUpdatePolicy.directPackage("ru.vputipoputka.poputi"));
   assertTrue(available(9,cert,"ru.poputi.app",10,"https://vputipoputka.ru/downloads/po-puti-10.apk"));
   assertFalse(available(10,cert,"ru.poputi.app",10,"https://vputipoputka.ru/downloads/po-puti-10.apk"));
   assertFalse(available(11,cert,"ru.poputi.app",10,"https://vputipoputka.ru/downloads/po-puti-10.apk"));

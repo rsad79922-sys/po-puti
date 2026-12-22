@@ -32,6 +32,11 @@ public class PoPutiUpdatesPlugin extends Plugin {
   getActivity().runOnUiThread(()->{begin(manual);call.resolve(new JSObject().put("checking",busy));});
  }
  private void begin(boolean manual){
+  if(!PoPutiUpdatePolicy.directPackage(getContext().getPackageName())){
+   // RuStore owns updates for its package. Never offer an incompatible direct APK.
+   if(manual)try{getActivity().startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.rustore.ru/catalog/app/ru.vputipoputka.poputi")).addCategory(Intent.CATEGORY_BROWSABLE));}catch(Exception e){message("Откройте страницу «По пути» в RuStore для проверки обновлений.");}
+   return;
+  }
   if(destroyed||paused||busy||dialog!=null||(!manual&&System.currentTimeMillis()-lastCheck<15*60*1000L))return;
   busy=true;lastCheck=System.currentTimeMillis();
   final android.app.Activity activity=getActivity();if(manual)message("Проверяем обновления…");
@@ -68,6 +73,7 @@ public class PoPutiUpdatesPlugin extends Plugin {
  }
  // Called only on the UI thread after metadata validation; also exercised by instrumentation.
  void presentRelease(JSONObject result,long installed,String certificate,boolean manual){
+  if(!PoPutiUpdatePolicy.directPackage(getContext().getPackageName()))return;
   if(destroyed||paused||dialog!=null||getActivity().isFinishing()||getActivity().isDestroyed())return;
     if(!PoPutiUpdatePolicy.available(installed,certificate,result.optString("package"),result.optLong("versionCode"),result.optString("versionName"),result.optString("certificateSHA256"),result.optString("apkSHA256"),result.optLong("bytes"),result.optString("downloadUrl"))){if(manual)message("У вас актуальная версия приложения");return;}
     long next=result.optLong("versionCode");
