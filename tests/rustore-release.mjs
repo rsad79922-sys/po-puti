@@ -21,6 +21,12 @@ const client=new RuStoreApi({keyId:'test-key',privateKey:pem,now:()=>now,fetcher
 await client.versions();await client.versions();assert.equal(authCount,1);now+=751000;await client.versions();assert.equal(authCount,2);
 const rejected=new RuStoreApi({keyId:'test-key',privateKey:pem,fetcher:async()=>Response.json({code:'FAIL',message:'DO_NOT_LEAK_PRIVATE_TOKEN'}, {status:403})});
 await assert.rejects(rejected.versions(),e=>!e.message.includes('DO_NOT_LEAK')&&e.message.includes('403'));
+let limitedCalls=0;const delays=[];
+const rateLimited=new RuStoreApi({sleep:async ms=>delays.push(ms),fetcher:async()=>++limitedCalls===1?Response.json({code:'ERROR'},{status:429,headers:{'retry-after':'2'}}):Response.json({code:'OK',body:42})});
+assert.equal(await rateLimited.request('/public/v1/demo',{method:'POST',authenticated:false,body:{name:'unit-fixture'}}),42);
+assert.equal(limitedCalls,2);assert.deepEqual(delays,[2000]);
+let alwaysLimited=0;const exhausted=new RuStoreApi({sleep:async()=>{},fetcher:async()=>{alwaysLimited++;return Response.json({code:'ERROR'},{status:429})}});
+await assert.rejects(exhausted.request('/public/v1/demo',{authenticated:false}),/HTTP 429/);assert.equal(alwaysLimited,2,'Only one retry after an explicit HTTP 429; no network-error retry');
 await assert.rejects(client.request('/public/x?redirect=https://attacker.invalid'));
 for(const url of ['http://static.rustore.ru/a.apk','https://rustore.ru.evil.invalid/a.apk','https://user:pass@static.rustore.ru/a.apk','https://127.0.0.1/a.apk'])await assert.rejects(downloadApk(url,'/never-written'));
 const sha='a'.repeat(40),other='b'.repeat(40),cert='c'.repeat(64);

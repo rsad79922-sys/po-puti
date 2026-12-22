@@ -3,9 +3,9 @@
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
-import {RuStoreApi,releasePlan} from './rustore-api.mjs';
+import {RuStoreApi,releasePlan,downloadApk,STORE_PACKAGE} from './rustore-api.mjs';
 import {inspectApk} from './inspect-android-apk.mjs';
-import {planRelease,submitRelease,verifiedEvidence,compatible} from './rustore-release.mjs';
+import {planRelease,submitRelease,verifiedEvidence,compatible,marker} from './rustore-release.mjs';
 export const runtimeSha='e3bdbd415961e87fba115d5b2904615195d62398';
 export const backendSha='4e499bd73cad1c82f1aeafd3d2f0f4a0c1f548af';
 export const candidateSHA='183678d28f10fc8b18ed1d9d84a80451049cc03ff752ddf6e06dddf233ef8b6e';
@@ -29,9 +29,22 @@ async function main(){
  if(process.env.RUSTORE_SOURCE_SHA!==runtimeSha||!/^[a-f0-9]{40}$/.test(process.env.VALIDATED_TEST_SHA||''))throw Error('Unexpected validated release source');
  execFileSync('git',['diff','--exit-code',runtimeSha,'HEAD','--','www','native','capacitor.config.json','package.json','package-lock.json','scripts/prepare-android.mjs','scripts/android-distribution.mjs'],{stdio:'pipe'});
  execFileSync('git',['diff','--exit-code','origin/main','HEAD','--','www','native','capacitor.config.json','package.json','package-lock.json','scripts/prepare-android.mjs','scripts/android-distribution.mjs'],{stdio:'pipe'});
- const api=new RuStoreApi();
+ const api=new RuStoreApi({minimumGapMs:1500});
  let state=null;try{state=JSON.parse(await readFile(directory+'/state.json','utf8'))}catch(error){if(error.code!=='ENOENT')throw error}
- const plan=await planRelease({api,state,sha:runtimeSha});
+ console.log('RUSTORE_RELEASE_CHECKPOINT '+JSON.stringify(state?{versionId:state.versionId,versionCode:state.versionCode,status:state.status,phase:state.phase}:null));
+ const observedVersions=state?await api.versions():null;
+ const own=observedVersions?.find(v=>String(v.versionId)===String(state.versionId));
+ const resuming=own?.versionStatus==='DRAFT'&&['created','uploaded'].includes(state?.phase);
+ let ownDetail;
+ let plan;
+ if(resuming){
+  if(state.schema!==1||state.package!==STORE_PACKAGE||state.sourceSha!==runtimeSha||state.apkSHA256!==candidateSHA||state.certificateSHA256!==certificateSHA||state.tested!==true||state.versionCode!==12||!/^\d+$/.test(String(state.versionId)))throw Error('Owned draft checkpoint does not match the verified candidate');
+  ownDetail=await api.detail(state.versionId);
+  if(!String(ownDetail.moderInfo||'').startsWith(marker(runtimeSha)))throw Error('Draft ownership marker differs; no modification permitted');
+  const others=observedVersions.filter(v=>String(v.versionId)!==String(state.versionId));
+  if(others.some(v=>['DRAFT','AUTO_CHECK','MODERATION','TAKEN_FOR_MODERATION','READY_FOR_PUBLICATION','PARTIAL_ACTIVE'].includes(v.versionStatus)))throw Error('Another pending release exists; preserved');
+  plan={...releasePlan(others),action:'build',sourceSha:runtimeSha,versionCode:state.versionCode,versionName:state.versionName};
+ }else plan=await planRelease({api,state,sha:runtimeSha});
  if(plan.action!=='build'){
   console.log('RUSTORE_EXISTING_RELEASE '+JSON.stringify(plan));
   if(state&&plan.versionId){state.status=plan.status;await writeFile(directory+'/state.json',JSON.stringify(state,null,2)+'\n',{mode:0o600})}
@@ -47,7 +60,25 @@ async function main(){
  await healthyExpectedBackend();
  await writeFile(directory+'/plan.json',JSON.stringify(plan,null,2)+'\n');
  const save=async next=>{await writeFile(directory+'/state.json',JSON.stringify({...next,backendSha,validationRun:process.env.VALIDATION_RUN,validationSha:process.env.VALIDATED_TEST_SHA},null,2)+'\n',{mode:0o600})};
- state=await submitRelease({api,plan,previous,candidate,apk:'out/po-puti-release.apk',save});
+ if(resuming){
+  if(!Array.isArray(ownDetail.packages))throw Error('Owned draft package metadata is unavailable');
+  if(ownDetail.packages.length===0){
+   if(state.phase!=='created')throw Error('Previously uploaded package is temporarily absent; do not duplicate');
+   const form=new FormData();form.set('file',new File([await readFile('out/po-puti-release.apk')],'po-puti-release.apk',{type:'application/vnd.android.package-archive'}));
+   await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${state.versionId}/apk?isMainApk=true&servicesType=Unknown`,{method:'POST',body:form});
+  }else{
+   if(ownDetail.packages.length!==1)throw Error('Unexpected draft variants; preserved');
+   const p=ownDetail.packages[0];
+   if(typeof p.apkUid!=='string'||!/^\d{4}\/\d{1,2}\/\d{1,2}\/[a-f0-9]{2}\/[a-f0-9-]{36}\.zip$/.test(p.apkUid))throw Error('Owned uploaded APK container unavailable');
+   await downloadApk('https://static.rustore.ru/'+p.apkUid,directory+'/owned-upload.zip');
+   execFileSync('python3',['-c',"import zipfile\nwith zipfile.ZipFile('out/rustore/owned-upload.zip') as z:\n a=[i for i in z.infolist() if i.filename.endswith('.apk')]\n assert len(a)==1 and 0<a[0].file_size<300*1024*1024\n with z.open(a[0]) as source, open('out/rustore/owned-upload.apk','wb') as target:\n  target.write(source.read(300*1024*1024))"],{timeout:30000,stdio:'pipe'});
+   if((await inspectApk(directory+'/owned-upload.apk')).apkSHA256!==candidateSHA)throw Error('Owned draft APK bytes changed; preserved');
+  }
+  state.phase='uploaded';await save(state);
+  await healthyExpectedBackend();
+  await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${state.versionId}/commit?priorityUpdate=0`,{method:'POST'});
+  state.phase='submitted';state.status='AUTO_CHECK';await save(state);
+ }else state=await submitRelease({api,plan,previous,candidate,apk:'out/po-puti-release.apk',save});
  let observed;
  for(let i=0;i<6;i++){
   const versions=await api.versions();observed=versions.find(v=>String(v.versionId)===String(state.versionId));

@@ -17,26 +17,38 @@ export function authentication(keyId,privateKey,timestamp=new Date().toISOString
  return {keyId,timestamp,signature:sign('RSA-SHA512',Buffer.from(keyId+timestamp),key).toString('base64')};
 }
 export class RuStoreApi {
- constructor({keyId=process.env.RUSTORE_KEY_ID,privateKey=process.env.RUSTORE_PRIVATE_KEY,origin=process.env.RUSTORE_API_ORIGIN||API_ORIGIN,fetcher=fetch,now=()=>Date.now()}={}){
+ constructor({keyId=process.env.RUSTORE_KEY_ID,privateKey=process.env.RUSTORE_PRIVATE_KEY,origin=process.env.RUSTORE_API_ORIGIN||API_ORIGIN,fetcher=fetch,now=()=>Date.now(),sleep=ms=>new Promise(r=>setTimeout(r,ms)),minimumGapMs=0}={}){
   if(!['https://public-api.rustore.ru','https://public-api-m.rustore.ru'].includes(origin))throw Error('Unapproved RuStore API origin');
-  Object.assign(this,{keyId,privateKey,origin,fetcher,now});this.token=null;this.expires=0;
+  if(!Number.isFinite(minimumGapMs)||minimumGapMs<0||minimumGapMs>60000)throw Error('Invalid API pacing');
+  Object.assign(this,{keyId,privateKey,origin,fetcher,now,sleep,minimumGapMs});this.token=null;this.expires=0;this.nextRequestAt=0;
  }
- async request(path,{method='GET',body,authenticated=true}={}){
+ async request(path,{method='GET',body,authenticated=true,rateRetry=0}={}){
   if(!/^\/public\/[A-Za-z0-9/?=&._-]+$/.test(path))throw Error('Invalid RuStore API path');
   if(authenticated&&(!this.token||this.expires<this.now())){
    const auth=await this.request('/public/auth/',{method:'POST',authenticated:false,body:authentication(this.keyId,this.privateKey,new Date(this.now()).toISOString())});
    if(typeof auth?.jwe!=='string'||!auth.jwe||auth.jwe.length>32000)throw Error('RuStore returned no authentication token');
    this.token=auth.jwe;this.expires=this.now()+Math.min(750,Number(auth.ttl)||750)*1000;
   }
+  const pace=Math.max(0,this.nextRequestAt-Date.now());if(pace)await this.sleep(pace);this.nextRequestAt=Date.now()+this.minimumGapMs;
   let response;try{response=await this.fetcher(this.origin+path,{method,headers:{...(authenticated?{'Public-Token':this.token}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(180000)})}catch(error){
    const safeCodes=['ENOTFOUND','ECONNREFUSED','ECONNRESET','EAI_AGAIN','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE'];
    const reason=safeCodes.includes(error.cause?.code)?error.cause.code:'NETWORK_OR_TLS';
    throw Error('RuStore API connection failed: '+reason+' (response and credentials suppressed)');
   }
+  if(response.status===429&&rateRetry===0){
+   const header=response.headers.get('retry-after');
+   const delay=header&&/^\d+$/.test(header)?Number(header)*1000:header&&Number.isFinite(Date.parse(header))?Math.max(0,Date.parse(header)-Date.now()):10000;
+   if(Number.isFinite(delay)&&delay<=300000){
+    await response.body?.cancel();
+    console.log('RUSTORE_RATE_LIMIT_RETRY '+method+' '+path+' delayMs='+Math.max(1000,delay));
+    await this.sleep(Math.max(1000,delay));
+    return this.request(path,{method,body,authenticated,rateRetry:1});
+   }
+  }
   let data;try{const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>8*1024*1024)throw Error();chunks.push(chunk)}data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('RuStore API returned an invalid response')}
   if(!response.ok||data.code!=='OK'){
    const code=/^[A-Z_]{1,64}$/.test(data?.code||'')?data.code:'REJECTED';
-   throw Error('RuStore API HTTP '+response.status+' '+code+' (provider details suppressed)');
+   throw Error('RuStore API HTTP '+response.status+' '+code+' '+method+' '+path+' (provider details suppressed)');
   }
   return data.body;
  }

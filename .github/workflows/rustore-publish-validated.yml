@@ -74,6 +74,7 @@ jobs:
           stage="$root/run-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           ssh "${options[@]}" -p "$port" "$host" "umask 077; install -d -m 0700 '$stage'; install -m 0600 '$root/run-51113528548-1/po-puti-release.apk' '$stage/po-puti-release.apk'"
       - name: Submit only this verified update; request automatic publication after approval
+        # Resume the same owned versionId on explicit provider throttling, never another draft.
         env:
           RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
