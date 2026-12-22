@@ -65,6 +65,10 @@ jobs:
       - name: Save observed moderation status atomically
         if: success() && steps.source.outputs.ready == 'true'
         run: bash deploy/rustore-vps.sh save
+      - name: Stop before rebuilding when the published signing baseline is unavailable
+        if: steps.plan.outputs.action == 'build'
+        run: |
+          test -s out/rustore/published.apk || { echo '::error::Current RuStore APK is missing from /etc/po-puti/rustore-signing/published.apk. API credentials are valid but cannot replace an Android signing key or prove update compatibility.'; exit 1; }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.plan.outputs.action == 'build'
         with:

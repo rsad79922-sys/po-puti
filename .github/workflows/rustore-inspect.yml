@@ -2,7 +2,7 @@ name: RuStore read-only compatibility audit
 on:
   push:
     branches: [feat/rustore-continuous-release]
-    paths: ['scripts/rustore-api.mjs', '.github/workflows/rustore-inspect.yml']
+    paths: ['scripts/rustore-api.mjs', 'scripts/probe-core-integrations.mjs', '.github/workflows/rustore-inspect.yml']
   workflow_dispatch:
 permissions:
   contents: read
