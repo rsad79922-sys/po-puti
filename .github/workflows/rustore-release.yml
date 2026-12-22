@@ -79,6 +79,7 @@ jobs:
         if: steps.plan.outputs.action == 'build'
         with:
           name: rustore-build-plan
+          overwrite: true
           path: out/rustore/
           retention-days: 7
       - name: Report the current decision
@@ -126,6 +127,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: rustore-build-plan
+          overwrite: true
           path: out/rustore
       - name: Generate the release from exactly the deployed shared web assets
         env:
@@ -157,7 +159,7 @@ jobs:
       - name: Preserve unsigned candidate if compatible signing inputs are missing
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: rustore-unsigned-candidate-not-installable
+          name: rustore-unsigned-candidate-not-installable-attempt-${{ github.run_attempt }}
           path: out/release-aligned.apk
           retention-days: 7
       - name: Sign using an existing matching key on the pinned VPS
@@ -239,7 +241,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: rustore-release-evidence
+          name: rustore-release-evidence-attempt-${{ github.run_attempt }}
           path: |
             out/rustore/plan.json
             out/rustore/state.json
