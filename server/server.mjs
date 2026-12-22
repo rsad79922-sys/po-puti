@@ -18,6 +18,7 @@ import {migrateFeatures} from './migrations-v5.mjs';
 import {rideSeries} from './ride-series.mjs';
 import {safeTicketUrl,prepareTimetableCache,timetables} from './timetables.mjs';
 import {clientConfig,renderPrivacyDocument} from './client-config.mjs';
+import {migrateAdvertising,createAdvertising,AD_CONSENT_VERSION} from './advertising.mjs';
 import {serveAndroidApk,serveAndroidRelease} from './android-download.mjs';
 import {adminMfa} from './admin-mfa.mjs';
 import {accountPrivacy} from './account-privacy.mjs';
@@ -74,10 +75,12 @@ migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
 await migrateBots(database,DATA);
 await migrateCommunityPublications(database,DATA);
+await migrateAdvertising(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
 const handleAdmin=adminApi(life);
+const advertising=createAdvertising({db:database,audit:life.audit,storePhoto});
 const wanted=passengerWanted(database,life);
 const busCache=prepareTimetableCache(new DatabaseSync(':memory:'));
 const series=rideSeries(life,roadRouter),buses=timetables(database,{cacheDb:busCache}),mfa=adminMfa(database);
@@ -344,10 +347,16 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(method==='POST'&&['/api/rides','/api/series','/api/requests','/api/messages','/api/profile','/api/reports','/api/complaints'].includes(path))checkRate('write:'+path+':'+actor.id);
  if(path==='/api/wanted-config'&&method==='GET')return {enabled:wanted.enabled()};
  if(path.startsWith('/api/wanted')||path==='/api/admin/wanted'){if(method==='POST')checkRate('wanted:'+actor.id);return wanted.handle(actor,path,method,data,params)}
- if(path==='/api/client-config'&&method==='GET'){const config=clientConfig();if(actor.role==='admin')config.ads.enabled=false;return {...config,timetables:buses.status()};}
+ if(path==='/api/admin/ads'&&method==='GET')return advertising.summary();
+ if(path==='/api/admin/ads/settings'&&method==='POST'){checkRate('ad-admin:'+actor.id);return advertising.saveSettings(actor,data)}
+ if(path==='/api/admin/ads/campaigns'&&method==='POST'){checkRate('ad-admin:'+actor.id);return advertising.saveCampaign(actor,data)}
+ if(path==='/api/ads/placements'&&method==='GET'){checkRate('ad-delivery:'+actor.id);return advertising.delivery(actor,params.get('context')||'web')}
+ if(path==='/api/ads/status'&&method==='GET')return advertising.status(actor);
+ if(path==='/api/ads/events'&&method==='POST'){checkRate('ad-events:'+actor.id);return advertising.event(actor,data)}
+ if(path==='/api/client-config'&&method==='GET'){const config=clientConfig();return {...config,ads:advertising.config(actor),timetables:buses.status()};}
  if(path==='/api/admin/mfa/enroll'&&method==='POST'){requireAdmin(actor);checkRate('mfa:'+actor.id);if(!passwordValid(data.password)||!crypto.timingSafeEqual(Buffer.from(actor.hash,'hex'),Buffer.from(await boundedHash(data.password,actor.salt),'hex')))throw jsonError('Неверный пароль',401);const enrollment=mfa.enroll(actor);life.audit(actor,'user',actor.id,'mfa_enroll',{enabled:false},{pending:true},'Администратор подтвердил пароль для настройки MFA');return enrollment}
  if(path==='/api/admin/mfa/verify'&&method==='POST'){requireAdmin(actor);checkRate('mfa:'+actor.id);mfa.verify(actor.id,data.code,true);run('INSERT OR REPLACE INTO session_mfa VALUES(?,?)',sha(requestToken(req)),now());life.audit(actor,'user',actor.id,'mfa_verified',{}, {verified:true},'Администратор подтвердил MFA');return {ok:true}}
- if(path==='/api/privacy/consent'&&method==='POST'){if(typeof data.granted!=='boolean'||data.category!=='advertising')throw jsonError('Неверное согласие');run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',actor.id,data.category,clientConfig().privacy.policyVersion,Number(data.granted),now());return {ok:true}}
+ if(path==='/api/privacy/consent'&&method==='POST'){if(typeof data.granted!=='boolean'||data.category!=='advertising'||data.version!=null&&data.version!==AD_CONSENT_VERSION)throw jsonError('Неверное согласие');run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',actor.id,data.category,data.version||clientConfig().privacy.policyVersion,Number(data.granted),now());return {ok:true}}
  if(path==='/api/account/deletion-request'&&method==='POST'){if(data.confirmation!=='DELETE_MY_ACCOUNT')throw jsonError('Подтвердите запрос удаления аккаунта');run('INSERT OR IGNORE INTO deletion_requests VALUES(?,?,?)',actor.id,now(),'pending');return {ok:true,status:'pending',message:'Запрос зарегистрирован. Данные не удаляются до применения согласованной политики хранения.'}}
  if(path==='/api/account/delete'&&method==='POST'){
   checkRate('erase:'+actor.id);
@@ -464,6 +473,10 @@ const appScreen = /^\/(?:login|search|publish|trips|wanted|wanted-new|notificati
 async function serveStatic(req,res,pathname){
  let path=pathname==='/'?'/index.html':pathname;
  try{path=decodeURIComponent(path)}catch{throw jsonError('Неверный путь',400)}
+ if(path==='/vendor/vk-bridge.js'){
+  const body=await readFile(join(ROOT,'node_modules/@vkontakte/vk-bridge/dist/browser.min.js'));
+  res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-cache','x-content-type-options':'nosniff','content-length':body.length});res.end(req.method==='HEAD'?undefined:body);return;
+ }
  if(path==='/downloads/android-release.json'){
   if(!await serveAndroidRelease(req,res,APK_DOWNLOADS))throw jsonError('Обновление пока не опубликовано',404);
   return;
@@ -494,11 +507,16 @@ async function serveStatic(req,res,pathname){
  const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png'};
  let body=await readFile(file);
  if(file===join(WEB,'privacy.html'))body=Buffer.from(renderPrivacyDocument(body.toString('utf8')));
+ if(file===join(WEB,'ad-frame.html')){
+  const origins=String(process.env.ADS_FRAME_CSP_ORIGINS||'').split(',').map(s=>s.trim()).filter(s=>{try{const u=new URL(s);return u.protocol==='https:'&&u.origin===s&&!u.username&&!u.password}catch{return false}}).join(' ');
+  res.removeHeader('x-frame-options');
+  res.setHeader('content-security-policy',"default-src 'none'; script-src 'self' https://yandex.ru https://ad.mail.ru "+origins+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: "+origins+"; connect-src "+(origins||"'none'")+"; frame-src "+(origins||"'none'")+"; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors "+(PUBLIC_ORIGIN||'https://vputipoputka.ru'));
+ }
  if(file===join(WEB,'index.html')){
   const inline=body.toString('utf8').match(/<script>([\s\S]*?)<\/script>/)?.[1];
   const hash=crypto.createHash('sha256').update(inline||'').digest('base64');
-  const adOrigins=process.env.ADS_ENABLED==='true'&&process.env.ADS_TERMS_CONFIRMED==='true'?String(process.env.ADS_WEB_CSP_ORIGINS||'').split(',').map(s=>s.trim()).filter(s=>{try{const u=new URL(s);return !s.includes('*')&&u.protocol==='https:'&&u.origin===s&&!u.username&&!u.password}catch{return false}}).join(' '):'';
-  res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'sha256-"+hash+"' "+adOrigins+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: "+adOrigins+"; connect-src 'self' "+adOrigins+"; frame-src https://yandex.ru https://yandex.st https://yastatic.net "+adOrigins+"; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  const adOrigin=advertising.frameOrigin();
+  res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'sha256-"+hash+"'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-src https://yandex.ru https://yandex.st https://yastatic.net "+adOrigin+"; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
  }
  res.writeHead(200,{'content-type':mime[extname(file)]||'application/octet-stream','x-content-type-options':'nosniff','cache-control':extname(file)==='.html'?'no-store':'no-cache','content-length':body.length});
  res.end(req.method==='HEAD'?undefined:body);

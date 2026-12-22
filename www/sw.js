@@ -1,12 +1,13 @@
 /* Network-first shell. Bump CACHE_NAME whenever the shell release changes.
    API traffic is never intercepted; the new worker activates immediately. */
 const CACHE_PREFIX = 'po-puti-shell-';
-const CACHE_NAME = CACHE_PREFIX + 'email-signup-v3';
+const CACHE_NAME = CACHE_PREFIX + 'email-signup-v3-ads-v1';
 const NETWORK_TIMEOUT_MS = 15000;
 const SHELL = new Map([
   ['/index.html', ['text/html']],
   ['/offline.html', ['text/html']],
   ['/styles.css', ['text/css']],
+  ['/advertising.js', ['text/javascript', 'application/javascript']],
   ['/features-v5.js', ['text/javascript', 'application/javascript']],
   ['/app.js', ['text/javascript', 'application/javascript']],
   ['/manifest.webmanifest', ['application/manifest+json', 'application/json']],

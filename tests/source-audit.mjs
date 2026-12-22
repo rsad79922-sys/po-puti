@@ -26,7 +26,7 @@ for(const [name,source] of Object.entries(files)){
 for(const name of ['www/app.js','www/sw.js','www/config.js']){
   new vm.Script(files[name],{filename:name});
 }
-const scripts=[...files['www/index.html'].matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)];
+const scripts=[...files['www/index.html'].matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)].filter(match=>!/<script[^>]*\bsrc=/.test(match[0]));
 assert.equal(scripts.length,1,'one inline startup script');
 new vm.Script(scripts[0][1],{filename:'index inline bootstrap'});
 const manifest=JSON.parse(files['www/manifest.webmanifest']);

@@ -49,3 +49,6 @@
  .max-launch{margin-right:auto}
  .top-actions:has(.max-launch) a{font-size:14px;padding:0 8px}
 }
+
+/* Advertising is in the document flow; provider errors leave no empty card. */
+.own-ad{border:1px solid var(--line);border-radius:18px;background:#fff;padding:14px;overflow:hidden}.own-ad .ad-label{display:block;color:var(--slate);font-size:10px;margin-bottom:8px;overflow-wrap:anywhere}.own-ad a{display:block}.own-ad strong{display:block;font-size:17px;margin-top:8px;overflow-wrap:anywhere}.own-ad p{color:var(--slate);margin:7px 0;overflow-wrap:anywhere}.own-ad img{display:block;width:100%;max-height:230px;object-fit:contain;border-radius:12px}.own-ad-cta{display:block;color:var(--teal-dark);font-weight:800;margin-top:10px}.network-ad-frame{display:block;width:100%;height:180px;border:0;border-radius:12px;background:#fff}.vk-banner-active .shell{padding-bottom:calc(90px + env(safe-area-inset-bottom) + var(--vk-ad-height,0px))}.ad-admin-grid{display:grid;gap:12px}.ad-admin-rule{padding:12px;background:#f5f8fb;border-radius:14px}.ad-admin-rule .row{flex-wrap:wrap}.ad-preview{border:1px dashed #9ca9be;border-radius:16px;padding:12px;margin:12px 0}.ad-admin-grid input,.ad-admin-grid select{max-width:100%}
