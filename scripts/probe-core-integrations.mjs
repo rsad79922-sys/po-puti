@@ -4,6 +4,7 @@ import {parseEnv} from 'node:util';
 import {execFileSync} from 'node:child_process';
 import {readlink} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
+import {createRequire} from 'node:module';
 const config=parseEnv(await readFile(process.argv[2]||'/etc/po-puti/po-puti.env','utf8'));
 let applicationDirectory='/opt/po-puti';
 // systemd drop-ins may override the base env file; inspect effective values in
@@ -18,7 +19,7 @@ try{
 }catch{}
 const report={email:{enabled:config.EMAIL_AUTH_ENABLED!=='0',configured:['SMTP_HOST','SMTP_USER','SMTP_PASSWORD','EMAIL_AUTH_SECRET'].every(k=>!!config[k])},telegram:{configured:!!config.TELEGRAM_BOT_TOKEN},max:{configured:!!config.MAX_BOT_TOKEN},push:{fcmConfigured:!!config.FCM_PROJECT_ID,rustoreConfigured:!!config.RUSTORE_PUSH_PROJECT_ID}};
 if(report.email.configured)try{
- const {default:nodemailer}=await import(pathToFileURL(applicationDirectory+'/node_modules/nodemailer/lib/nodemailer.js'));
+ const nodemailer=createRequire(pathToFileURL(applicationDirectory+'/package.json'))('nodemailer');
  report.email.moduleLoaded=true;
  const port=Number(config.SMTP_PORT||465),secure=config.SMTP_SECURE==='1'||(config.SMTP_SECURE!=='0'&&port===465);
  const smtp=nodemailer.createTransport({host:config.SMTP_HOST,port,secure,requireTLS:!secure,auth:{user:config.SMTP_USER,pass:config.SMTP_PASSWORD},connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000});

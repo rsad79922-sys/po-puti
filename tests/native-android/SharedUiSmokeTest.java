@@ -144,7 +144,7 @@ public class SharedUiSmokeTest {
     static AccessibilityNodeInfo activeAppWindow() {
         AccessibilityNodeInfo root=InstrumentationRegistry.getInstrumentation().getUiAutomation().getRootInActiveWindow();
         if(root==null)return null;
-        if("ru.poputi.app".equals(String.valueOf(root.getPackageName())))return root;
+        if(InstrumentationRegistry.getInstrumentation().getTargetContext().getPackageName().equals(String.valueOf(root.getPackageName())))return root;
         if("android".equals(String.valueOf(root.getPackageName()))&&findExactText(root,"Pixel Launcher isn't responding")!=null) {
             AccessibilityNodeInfo close=findExactText(root,"Close app");
             if(close!=null)close.performAction(AccessibilityNodeInfo.ACTION_CLICK);
