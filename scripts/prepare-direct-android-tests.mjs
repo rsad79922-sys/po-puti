@@ -26,3 +26,7 @@ await copyFile('tests/native-android/SearchDateTest.java','android/app/src/test/
 await copyFile('tests/native-android/UpdatePolicyTest.java','android/app/src/test/java/ru/poputi/app/UpdatePolicyTest.java');
 
 for(const name of ['UpgradeContinuityTest','UpdatePromptTest'])await copyFile('tests/native-android/'+name+'.java',tests+'/'+name+'.java');
+
+await copyFile('tests/native-android/IsolatedApiBridge.java',tests+'/IsolatedApiBridge.java');
+await mkdir('android/app/src/androidTest/assets',{recursive:true});
+await copyFile('out/fixture/ca.pem','android/app/src/androidTest/assets/fixture-ca.pem');

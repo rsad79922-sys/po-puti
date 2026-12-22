@@ -22,6 +22,13 @@ public class UpdatePromptTest {
   String cert=new String(new char[64]).replace('\0','a');
   JSONObject release=new JSONObject().put("package","ru.poputi.app").put("versionCode",900000001).put("versionName","1.3.0").put("certificateSHA256",cert).put("apkSHA256",cert).put("bytes",100).put("downloadUrl","https://vputipoputka.ru/downloads/po-puti-900000001.apk");
   android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+  if(!PoPutiUpdatePolicy.directPackage(context.getPackageName())){
+   try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
+    scenario.onActivity(activity->{PoPutiUpdatesPlugin plugin=(PoPutiUpdatesPlugin)activity.getBridge().getPlugin("PoPutiUpdates").getInstance();plugin.presentRelease(release,10,cert,true);});
+    InstrumentationRegistry.getInstrumentation().waitForIdleSync();assertNull("Store install must never offer direct APK",find("Доступно обновление"));
+   }
+   return;
+  }
   context.getSharedPreferences("po-puti-updates",0).edit().remove("defer-900000001").commit();
   try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
    scenario.onActivity(activity->{PoPutiUpdatesPlugin plugin=(PoPutiUpdatesPlugin)activity.getBridge().getPlugin("PoPutiUpdates").getInstance();plugin.presentRelease(release,10,cert,false);});

@@ -2,7 +2,7 @@ name: Android PWA shared-backend build
 on:
   pull_request:
     branches: [main]
-    paths: [www/**, server/**, tests/native-android/**, native/**, scripts/prepare-android.mjs, capacitor.config.json, package.json, package-lock.json, .github/workflows/android-build.yml]
+    paths: [www/**, server/**, tests/native-android/**, native/**, scripts/prepare-android.mjs, scripts/android-distribution.mjs, scripts/android-fixture.mjs, capacitor.config.json, package.json, package-lock.json, .github/workflows/android-build.yml]
   workflow_dispatch:
   workflow_call:
     secrets:
@@ -15,7 +15,15 @@ permissions:
 jobs:
   android-debug-build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [direct, rustore]
+    env:
+      ANDROID_DISTRIBUTION: ${{ matrix.distribution }}
+      ANDROID_VERSION_CODE: '12'
+      ANDROID_VERSION_NAME: '1.4.12'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -27,6 +35,11 @@ jobs:
           java-version: '21'
       - name: Install Capacitor 7 dependencies
         run: npm ci --ignore-scripts
+      - name: Start isolated HTTPS backend and SMTP for Android email flows
+        run: |
+          node scripts/android-fixture.mjs > "$RUNNER_TEMP/android-fixture.log" 2>&1 &
+          for attempt in $(seq 1 50); do test ! -f out/fixture/ready || exit 0; sleep 1; done
+          exit 1
       - name: Check native API integration
         run: node tests/native-config.mjs
       - name: Generate the native Android wrapper and synchronize shared web app
@@ -34,6 +47,7 @@ jobs:
           FIREBASE_ANDROID_CONFIG_JSON: ${{ secrets.FIREBASE_ANDROID_CONFIG_JSON }}
           RUSTORE_PUSH_PROJECT_ID: ${{ secrets.RUSTORE_PUSH_PROJECT_ID }}
         run: |
+          node scripts/android-distribution.mjs
           npx cap add android
           node scripts/prepare-android.mjs
           if [ -n "$FIREBASE_ANDROID_CONFIG_JSON" ]; then
@@ -45,6 +59,9 @@ jobs:
           install -D -m 0644 tests/native-android/PushPolicyTest.java android/app/src/test/java/ru/poputi/app/PushPolicyTest.java
           install -D -m 0644 tests/native-android/SearchDateTest.java android/app/src/test/java/ru/poputi/app/SearchDateTest.java
           install -D -m 0644 tests/native-android/UpdatePolicyTest.java android/app/src/test/java/ru/poputi/app/UpdatePolicyTest.java
+          install -D -m 0644 tests/native-android/SignedReleaseFlowTest.java android/app/src/androidTest/java/ru/poputi/app/SignedReleaseFlowTest.java
+          install -D -m 0644 tests/native-android/IsolatedApiBridge.java android/app/src/androidTest/java/ru/poputi/app/IsolatedApiBridge.java
+          install -D -m 0644 out/fixture/ca.pem android/app/src/androidTest/assets/fixture-ca.pem
           npx cap sync android
           test -e android/app/src/main/assets/public/config.js
           grep -Fq "https://vputipoputka.ru" android/app/src/main/assets/public/config.js
@@ -76,7 +93,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: po-puti-android-test-reports
+          name: po-puti-${{ matrix.distribution }}-android-test-reports
           path: android/app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7
@@ -97,7 +114,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: po-puti-android-aosp-test-reports
+          name: po-puti-${{ matrix.distribution }}-android-aosp-test-reports
           path: android/app/build/reports/androidTests/connected/
           if-no-files-found: ignore
           retention-days: 7
@@ -105,14 +122,21 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: po-puti-android-search-screenshots
+          name: po-puti-${{ matrix.distribution }}-android-search-screenshots
           path: out/search-ui/
           if-no-files-found: ignore
           retention-days: 7
       - name: Save Android test artifact (not a signed release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: po-puti-android-debug
+          name: po-puti-${{ matrix.distribution }}-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save unsigned release candidate for each distribution
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: po-puti-${{ matrix.distribution }}-android-unsigned-release
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
           retention-days: 7

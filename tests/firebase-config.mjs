@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {firebaseClientConfig,fcmDataMessage} from '../server/firebase-config.mjs';
+import {firebaseClientConfig,firebaseClientConfigs,fcmDataMessage} from '../server/firebase-config.mjs';
 const fixture={project_info:{project_id:'fixture-project',project_number:'123456789'},client:[{client_info:{mobilesdk_app_id:'1:123456789:android:aabbcc',android_client_info:{package_name:'ru.poputi.app'}},api_key:[{current_key:'AIza'+'x'.repeat(35)}]}],private_key:'MUST NEVER LEAVE SERVER'};
 assert.equal(firebaseClientConfig('', 'fixture-project'),null);
 const result=firebaseClientConfig(JSON.stringify(fixture),'fixture-project');
@@ -7,6 +7,13 @@ assert.deepEqual(Object.keys(result).sort(),['apiKey','applicationId','projectId
 assert(!JSON.stringify(result).includes(fixture.private_key));
 assert.throws(()=>firebaseClientConfig(fixture,'other-project'),/Invalid Firebase/);
 assert.throws(()=>firebaseClientConfig({...fixture,client:[]},'fixture-project'),/Invalid Firebase/);
+const store=structuredClone(fixture.client[0]);store.client_info.android_client_info.package_name='ru.vputipoputka.poputi';store.client_info.mobilesdk_app_id='1:123456789:android:ddeeff';
+const both=firebaseClientConfigs({...fixture,client:[...fixture.client,store]},'fixture-project');
+assert.equal(both['ru.poputi.app'].applicationId,'1:123456789:android:aabbcc');
+assert.equal(both['ru.vputipoputka.poputi'].applicationId,'1:123456789:android:ddeeff');
+assert(!JSON.stringify(both).includes(fixture.private_key));
+assert.equal(firebaseClientConfigs({...fixture,client:[store]},'fixture-project')['ru.vputipoputka.poputi'].applicationId,'1:123456789:android:ddeeff');
+assert.throws(()=>firebaseClientConfigs({...fixture,client:[]},'fixture-project'));
 const message=fcmDataMessage('fixture-token',{path:'/notifications',notificationId:'note',recipientId:'account',title:'Private name',body:'Private phone',badge:2});
 assert.equal(message.message.notification,undefined);assert.equal(message.message.android.notification,undefined);
 assert.equal(message.message.data.recipientId,'account');assert(!JSON.stringify(message).includes('Private'));

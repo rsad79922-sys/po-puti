@@ -1,4 +1,5 @@
 import {prepareLauncherIcons} from './prepare-launcher-icons.mjs';
+import {distribution} from './android-distribution.mjs';
 import {readFile,writeFile,copyFile,mkdir} from 'node:fs/promises';
 const folder='android/app/src/main/java/ru/poputi/app';await mkdir(folder,{recursive:true});
 await copyFile('native/android/PoPutiFeaturesPlugin.java',folder+'/PoPutiFeaturesPlugin.java');
@@ -15,6 +16,13 @@ public class MainActivity extends BridgeActivity {
 `);
 const manifest='android/app/src/main/AndroidManifest.xml';let xml=await readFile(manifest,'utf8');xml=xml.replace('android:allowBackup="true"','android:allowBackup="false"');if(!xml.includes('AUTOMATIC_SDK_INITIALIZATION'))xml=xml.replace('<application','<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application').replace('</application>','<meta-data android:name="com.yandex.mobile.ads.AUTOMATIC_SDK_INITIALIZATION" android:value="false" />\n    </application>');if(!xml.includes('android:usesCleartextTraffic='))xml=xml.replace('android:allowBackup="false"','android:allowBackup="false" android:usesCleartextTraffic="false"');await writeFile(manifest,xml);
 const gradle='android/app/build.gradle';let build=await readFile(gradle,'utf8');if(!build.includes('com.yandex.android:mobileads:'))build=build.replace('dependencies {',"dependencies {\n    implementation 'com.yandex.android:mobileads:8.6.0'");
+const target=distribution();
+build=build.replace(/applicationId "[^"]+"/,`applicationId "${target.package}"`);
+// Java classes remain in the existing namespace for both installed identities.
+build=build.replace(/namespace "[^"]+"/,'namespace "ru.poputi.app"');
+let applicationManifest=await readFile(manifest,'utf8');
+for(const name of ['MainActivity','PoPutiApplication','PoPutiFcmMessagingService','PoPutiRuStoreMessagingService'])applicationManifest=applicationManifest.replaceAll('android:name=".'+name+'"','android:name="ru.poputi.app.'+name+'"');
+await writeFile(manifest,applicationManifest);
 if(!build.includes('com.google.firebase:firebase-messaging:'))build=build.replace('dependencies {',"dependencies {\n    implementation 'com.google.firebase:firebase-messaging:24.1.0'");
 if(!build.includes('ru.rustore.sdk:pushclient:'))build=build.replace('dependencies {',"dependencies {\n    implementation 'ru.rustore.sdk:pushclient:7.5.0'");
 const projectId=process.env.RUSTORE_PUSH_PROJECT_ID||'';if(!/^[A-Za-z0-9_-]{0,200}$/.test(projectId))throw Error('Invalid public RuStore project ID');
@@ -22,13 +30,13 @@ const field='buildConfigField "String", "RUSTORE_PUSH_PROJECT_ID", '+JSON.string
 if(build.includes('"RUSTORE_PUSH_PROJECT_ID"'))build=build.replace(/buildConfigField "String", "RUSTORE_PUSH_PROJECT_ID",[^\n]*/,field);else build=build.replace('android {','android {\n    buildFeatures { buildConfig true }\n    defaultConfig { '+field+'\n    }');
 const rootGradle='android/build.gradle';let root=await readFile(rootGradle,'utf8');if(!root.includes('nexus-external.rustore.ru')){root+='\nallprojects { repositories { maven { url "https://nexus-external.rustore.ru/repository/maven-rustore-exposed/" } } }\n';await writeFile(rootGradle,root)}
 let nativeXml=await readFile(manifest,'utf8');if(!nativeXml.includes('xmlns:tools='))nativeXml=nativeXml.replace('<manifest ','<manifest xmlns:tools="http://schemas.android.com/tools" ');
-if(!nativeXml.includes('android:name=".PoPutiApplication"'))nativeXml=nativeXml.replace('<application','<application android:name=".PoPutiApplication"');
+if(!/android:name="(?:\.|ru\.poputi\.app\.)PoPutiApplication"/.test(nativeXml))nativeXml=nativeXml.replace('<application','<application android:name="ru.poputi.app.PoPutiApplication"');
 if(!nativeXml.includes('PoPutiRuStoreMessagingService'))nativeXml=nativeXml.replace('</application>',`<provider android:name="ru.rustore.sdk.pushclient.provider.RuStorePushClientInitProvider" tools:node="remove" />
-        <service android:name=".PoPutiRuStoreMessagingService" android:exported="true"><intent-filter><action android:name="ru.rustore.sdk.pushclient.MESSAGING_EVENT" /></intent-filter></service>
+        <service android:name="ru.poputi.app.PoPutiRuStoreMessagingService" android:exported="true"><intent-filter><action android:name="ru.rustore.sdk.pushclient.MESSAGING_EVENT" /></intent-filter></service>
     </application>`);await writeFile(manifest,nativeXml);
 if(!nativeXml.includes('PoPutiFcmMessagingService')){nativeXml=nativeXml.replace('</application>',`<meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false" tools:replace="android:value" />
         <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />
-        <service android:name=".PoPutiFcmMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>
+        <service android:name="ru.poputi.app.PoPutiFcmMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter></service>
     </application>`);await writeFile(manifest,nativeXml);}
 // java.time is used on API 23–25 as well as modern devices.
 if(!build.includes('coreLibraryDesugaringEnabled'))build=build.replace('android {',`android {
