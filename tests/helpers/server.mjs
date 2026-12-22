@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 export async function isolatedServer(extra={}){
  const dir=await mkdtemp(join(tmpdir(),'po-puti-security-'));
- const child=spawn(process.execPath,['server/server.mjs'],{env:{...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',ADMIN_USERNAME:'',ADMIN_PASSWORD:'',PUBLIC_ORIGIN:'',...extra},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,['server/server.mjs'],{cwd:process.env.POPUTI_TEST_BACKEND_ROOT||process.cwd(),env:{...process.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',ADMIN_USERNAME:'',ADMIN_PASSWORD:'',PUBLIC_ORIGIN:'',...extra},stdio:['ignore','pipe','pipe']});
  let output='';child.stderr.on('data',c=>output+=c);
  const stop=async()=>{if(child.exitCode===null&&child.signalCode===null){child.kill('SIGTERM');await new Promise(r=>child.once('exit',r))}await rm(dir,{recursive:true,force:true})};
  try{
