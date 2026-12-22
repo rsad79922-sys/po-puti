@@ -37,6 +37,13 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-public-deps-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gradle-public-deps-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-
       - name: Require exact candidate runtime and the unchanged healthy deployed backend
         run: |
           set -euo pipefail
@@ -94,11 +101,11 @@ jobs:
           node scripts/prepare-direct-android-tests.mjs
           npx cap sync android
           cd android
-          if ! ./gradlew assembleReleaseAndroidTest :app:testReleaseUnitTest --no-daemon > "$RUNNER_TEMP/signed-test-gradle.log" 2>&1; then
+          if ! ./gradlew --init-script ../deploy/gradle-maven-central-mirror.init.gradle assembleReleaseAndroidTest :app:testReleaseUnitTest --no-daemon > "$RUNNER_TEMP/signed-test-gradle.log" 2>&1; then
             cat "$RUNNER_TEMP/signed-test-gradle.log"
             grep -q 'Received status code 429' "$RUNNER_TEMP/signed-test-gradle.log" || exit 1
             sleep 30
-            ./gradlew assembleReleaseAndroidTest :app:testReleaseUnitTest --no-daemon
+            ./gradlew --init-script ../deploy/gradle-maven-central-mirror.init.gradle assembleReleaseAndroidTest :app:testReleaseUnitTest --no-daemon
           fi
           cd ..
           mapfile -t tests < <(find android/app/build/outputs/apk/androidTest/release -maxdepth 1 -name '*.apk')
@@ -197,3 +204,10 @@ jobs:
             if [ -f "$file" ]; then scp "${options[@]}" -P "$port" "$file" "$host:$stage/"; fi
           done
           ssh "${options[@]}" -p "$port" "$host" "chmod 0600 '$stage/'*"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        if: always()
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: gradle-public-deps-${{ runner.os }}-${{ hashFiles('package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}

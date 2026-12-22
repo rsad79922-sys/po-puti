@@ -1,0 +1,18 @@
+// Official Google-hosted Maven Central mirror, for isolated instrumentation only.
+// Repository contents and dependency versions are unchanged; TLS stays enabled.
+import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+def useOfficialCentralMirror = { repository ->
+    if (repository instanceof MavenArtifactRepository) {
+        def address = repository.url.toString().replaceAll('/+$', '')
+        if (address in ['https://repo.maven.apache.org/maven2', 'https://repo1.maven.org/maven2']) {
+            repository.setUrl('https://maven-central.storage-download.googleapis.com/maven2')
+        }
+    }
+}
+allprojects { project ->
+    project.buildscript.repositories.all(useOfficialCentralMirror)
+    project.repositories.all(useOfficialCentralMirror)
+}
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories.all(useOfficialCentralMirror)
+}
