@@ -8,6 +8,15 @@ on:
 permissions:
   contents: read
 jobs:
+  workflow-lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Validate workflow expressions, dependencies and reusable calls
+        run: |
+          GOBIN="$RUNNER_TEMP/actionlint-bin" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          "$RUNNER_TEMP/actionlint-bin/actionlint" -shellcheck= -pyflakes=
   test-build:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

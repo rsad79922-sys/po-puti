@@ -1,10 +1,24 @@
 // Read-only VPS probe. No emails/messages, callback changes or account writes.
 import {readFile} from 'node:fs/promises';
 import {parseEnv} from 'node:util';
+import {execFileSync} from 'node:child_process';
+import {readlink} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
 const config=parseEnv(await readFile(process.argv[2]||'/etc/po-puti/po-puti.env','utf8'));
+let applicationDirectory='/opt/po-puti';
+// systemd drop-ins may override the base env file; inspect effective values in
+// memory only. Never return the process environment or credentials.
+try{
+ const pid=execFileSync('systemctl',['show','po-puti.service','--property=MainPID','--value'],{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
+ if(!/^[1-9]\d*$/.test(pid))throw Error();
+ const keys=['SMTP_HOST','SMTP_PORT','SMTP_SECURE','SMTP_USER','SMTP_PASSWORD','EMAIL_AUTH_SECRET','EMAIL_AUTH_ENABLED','TELEGRAM_BOT_TOKEN','MAX_BOT_TOKEN','FCM_PROJECT_ID','RUSTORE_PUSH_PROJECT_ID'];
+ const entries=(await readFile('/proc/'+pid+'/environ','utf8')).split('\0');
+ for(const name of keys){const entry=entries.find(s=>s.startsWith(name+'='));if(entry!==undefined)config[name]=entry.slice(name.length+1)}
+ const cwd=await readlink('/proc/'+pid+'/cwd');if(cwd.startsWith('/opt/po-puti'))applicationDirectory=cwd;
+}catch{}
 const report={email:{enabled:config.EMAIL_AUTH_ENABLED!=='0',configured:['SMTP_HOST','SMTP_USER','SMTP_PASSWORD','EMAIL_AUTH_SECRET'].every(k=>!!config[k])},telegram:{configured:!!config.TELEGRAM_BOT_TOKEN},max:{configured:!!config.MAX_BOT_TOKEN},push:{fcmConfigured:!!config.FCM_PROJECT_ID,rustoreConfigured:!!config.RUSTORE_PUSH_PROJECT_ID}};
 if(report.email.configured)try{
- const {default:nodemailer}=await import('/opt/po-puti/node_modules/nodemailer/lib/nodemailer.js');
+ const {default:nodemailer}=await import(pathToFileURL(applicationDirectory+'/node_modules/nodemailer/lib/nodemailer.js'));
  report.email.moduleLoaded=true;
  const port=Number(config.SMTP_PORT||465),secure=config.SMTP_SECURE==='1'||(config.SMTP_SECURE!=='0'&&port===465);
  const smtp=nodemailer.createTransport({host:config.SMTP_HOST,port,secure,requireTLS:!secure,auth:{user:config.SMTP_USER,pass:config.SMTP_PASSWORD},connectionTimeout:5000,greetingTimeout:5000,socketTimeout:8000});

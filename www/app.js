@@ -658,7 +658,7 @@ async function enablePush(){
   if(!config.android)throw Error('Фоновые уведомления Android ещё не настроены на сервере. Центр уведомлений доступен внутри приложения.');
   const plugin=getFcmPush();if(!plugin)throw Error('Установите новую версию Android-приложения для фоновых уведомлений.');
   await bindRuStorePush();
-  const registration=await plugin.register({config:config.androidClientConfig});
+  const registration=await plugin.register({config:config.androidClientConfig,configs:config.androidClientConfigs});
   if(token!==accessToken){await plugin.disable();return;}
   await api('/push/subscribe','POST',{deviceId:pushDeviceId(),platform:'android',provider:'fcm',token:registration.token});
   if(token!==accessToken){await plugin.disable();return;}

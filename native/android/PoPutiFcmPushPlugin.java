@@ -18,7 +18,12 @@ public class PoPutiFcmPushPlugin extends Plugin {
  }
  @PermissionCallback private void registrationPermission(PluginCall call){if(getPermissionState("notifications")==PermissionState.GRANTED)registerToken(call);else call.reject("Уведомления не разрешены. Включите их в настройках Android.","PERMISSION_DENIED");}
  private void registerToken(PluginCall call){
-  try{PoPutiFcm.initialize(getContext(),call.getObject("config"));FirebaseMessaging.getInstance().setAutoInitEnabled(true);
+  try{
+   org.json.JSONObject selected=call.getObject("config");
+   com.getcapacitor.JSObject clients=call.getObject("configs");
+   if(clients!=null&&clients.length()>0){selected=clients.optJSONObject(getContext().getPackageName());if(selected==null)throw new IllegalStateException();}
+   else if(!"ru.poputi.app".equals(getContext().getPackageName()))selected=null;
+   PoPutiFcm.initialize(getContext(),selected);FirebaseMessaging.getInstance().setAutoInitEnabled(true);
    FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token->call.resolve(new JSObject().put("token",token))).addOnFailureListener(error->call.reject("Не удалось зарегистрировать устройство Firebase. Проверьте соединение и настройки проекта."));
   }catch(RuntimeException ignored){call.reject("Firebase для приложения не настроен. Обратитесь к администратору.");}
  }
