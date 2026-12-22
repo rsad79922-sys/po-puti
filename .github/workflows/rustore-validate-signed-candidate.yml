@@ -2,7 +2,7 @@ name: Validate exact signed RuStore candidate against deployed API (no publicati
 on:
   push:
     branches: [ops/rustore-release-validation]
-    paths: [.github/workflows/rustore-validate-signed-candidate.yml]
+    paths: [.github/workflows/rustore-validate-signed-candidate.yml, scripts/prepare-direct-android-tests.mjs]
   workflow_dispatch:
 permissions:
   contents: read
@@ -75,6 +75,7 @@ jobs:
           node scripts/inspect-android-apk.mjs out/rustore/published.apk
           node scripts/inspect-android-apk.mjs out/po-puti-release.apk
       - name: Read active-store evidence through the official API only
+        id: active_proof
         env:
           RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
@@ -126,6 +127,7 @@ jobs:
           ssh "${options[@]}" -p "$port" "$host" "chmod 0600 '$stage/'*; node '$stage/rustore-sign.mjs' '$stage' cc1754a2125c477a391342a8a093c0f5e7efcacdca160947cdc91e012171138a --test-only"
           scp "${options[@]}" -P "$port" "$host:$stage/signed-test.apk" out/signed-test.apk
       - name: Download official RuStore client without accepting terms or signing in
+        if: steps.active_proof.outputs.verified != 'true'
         run: |
           curl --fail --silent --show-error --proto '=https' --max-time 120 https://static.rustore.ru/rustore-releases/stable/RuStore-mobile-1.117.1.0.apk -o out/official-rustore.apk
           "$APKSIGNER" verify out/official-rustore.apk
