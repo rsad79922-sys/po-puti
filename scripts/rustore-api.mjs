@@ -27,7 +27,11 @@ export class RuStoreApi {
    if(typeof auth?.jwe!=='string'||!auth.jwe||auth.jwe.length>32000)throw Error('RuStore returned no authentication token');
    this.token=auth.jwe;this.expires=this.now()+Math.min(750,Number(auth.ttl)||750)*1000;
   }
-  let response;try{response=await this.fetcher(API_ORIGIN+path,{method,headers:{...(authenticated?{'Public-Token':this.token}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(180000)})}catch{throw Error('RuStore API connection failed (response and credentials suppressed)')}
+  let response;try{response=await this.fetcher(API_ORIGIN+path,{method,headers:{...(authenticated?{'Public-Token':this.token}:{}),...(body===undefined||body instanceof FormData?{}:{'Content-Type':'application/json'})},body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(180000)})}catch(error){
+   const safeCodes=['ENOTFOUND','ECONNREFUSED','ECONNRESET','EAI_AGAIN','ETIMEDOUT','UND_ERR_CONNECT_TIMEOUT','CERT_HAS_EXPIRED','UNABLE_TO_VERIFY_LEAF_SIGNATURE'];
+   const reason=safeCodes.includes(error.cause?.code)?error.cause.code:'NETWORK_OR_TLS';
+   throw Error('RuStore API connection failed: '+reason+' (response and credentials suppressed)');
+  }
   let data;try{const text=await response.text();if(text.length>8*1024*1024)throw Error();data=JSON.parse(text)}catch{throw Error('RuStore API returned an invalid response')}
   if(!response.ok||data.code!=='OK'){
    const code=/^[A-Z_]{1,64}$/.test(data?.code||'')?data.code:'REJECTED';
