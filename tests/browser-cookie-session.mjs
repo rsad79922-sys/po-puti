@@ -17,7 +17,12 @@ try{
  assert.equal(await page.evaluate(()=>localStorage.getItem('po-puti-access-v2')),null);
  assert.equal(await page.evaluate(()=>document.cookie.includes('poputi_session')),false);
  assert((await context.cookies()).some(c=>c.name==='poputi_session_v3'&&c.httpOnly));
+ // A deliberate full reload must follow completion of authenticated startup.
+ // Otherwise WebKit can report the discarded document's pending fetch as an
+ // access-control pageerror. Keep error assertions intact; wait for success.
+ await page.waitForFunction(()=>wantedState.token===accessToken&&!wantedState.loading);
  await page.reload();await page.locator('#search-form').waitFor();
+ await page.waitForFunction(()=>wantedState.token===accessToken&&!wantedState.loading);
  const second=await context.newPage();await second.goto(app.base+'/#/profile');await second.locator('#profile-form').waitFor();
  await page.goto(app.base+'/#/profile');
  await page.locator('#profile-form [name="name"]').fill('<img src=x onerror=window.xss=1>');
@@ -26,6 +31,7 @@ try{
  assert.equal(await page.evaluate(()=>window.xss),undefined,'profile text must be escaped');
  await page.locator('[data-action="logout"]').click();await page.locator('[data-action="logout-confirm"]').click();
  await page.locator('#login-form').waitFor();await second.locator('#login-form').waitFor();
+ await page.waitForFunction(()=>!wantedState.loading);
  await page.reload();await page.locator('#login-form').waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS: HttpOnly web session survives reload, no localStorage token, escaped profile and cross-tab logout');
