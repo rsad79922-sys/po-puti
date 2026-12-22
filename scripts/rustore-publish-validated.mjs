@@ -63,9 +63,15 @@ async function main(){
  if(resuming){
   if(!Array.isArray(ownDetail.packages))throw Error('Owned draft package metadata is unavailable');
   if(ownDetail.packages.length===0){
-   if(state.phase!=='created')throw Error('Previously uploaded package is temporarily absent; do not duplicate');
-   const form=new FormData();form.set('file',new File([await readFile('out/po-puti-release.apk')],'po-puti-release.apk',{type:'application/vnd.android.package-archive'}));
-   await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${state.versionId}/apk?isMainApk=true&servicesType=Unknown`,{method:'POST',body:form});
+   if(state.phase==='created'){
+    const form=new FormData();form.set('file',new File([await readFile('out/po-puti-release.apk')],'po-puti-release.apk',{type:'application/vnd.android.package-archive'}));
+    await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${state.versionId}/apk?isMainApk=true&servicesType=Unknown`,{method:'POST',body:form});
+   }else{
+    // The documented API upload stays hidden in Console until commit. The
+    // protected 'uploaded' checkpoint was saved only after upload returned OK.
+    // All exact-byte signature/upgrade/active-store checks above still apply.
+    console.log('OWNED_UPLOAD_ALREADY_CONFIRMED: defer package visibility until commit; do not upload again');
+   }
   }else{
    if(ownDetail.packages.length!==1)throw Error('Unexpected draft variants; preserved');
    const p=ownDetail.packages[0];

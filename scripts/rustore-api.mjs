@@ -48,7 +48,14 @@ export class RuStoreApi {
   let data;try{const chunks=[];let size=0;for await(const chunk of response.body){size+=chunk.length;if(size>8*1024*1024)throw Error();chunks.push(chunk)}data=JSON.parse(Buffer.concat(chunks).toString('utf8'))}catch{throw Error('RuStore API returned an invalid response')}
   if(!response.ok||data.code!=='OK'){
    const code=/^[A-Z_]{1,64}$/.test(data?.code||'')?data.code:'REJECTED';
-   throw Error('RuStore API HTTP '+response.status+' '+code+' '+method+' '+path+' (provider details suppressed)');
+   let hint='';
+   if(/^\/public\/v\d+\/application\//.test(path)&&[400,409,429].includes(response.status)&&typeof data.message==='string'){
+    // Application validation/rate-limit text only; never authentication payloads,
+    // JWT/JWE, credentials or arbitrary provider response bodies.
+    const text=data.message;
+    if(!/token|jwe|jwt|password|private.?key|signature|токен|парол|приватн/i.test(text))hint='; '+text.replace(/[\r\n\x00-\x1f]/g,' ').slice(0,300);
+   }
+   throw Error('RuStore API HTTP '+response.status+' '+code+' '+method+' '+path+' (credentials suppressed)'+hint);
   }
   return data.body;
  }
