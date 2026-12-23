@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {createEmailAuth,migrateEmail} from '../server/email-auth.mjs';
+const db=new DatabaseSync(':memory:');
+let now=1_000_000, fail=true;
+const sent=[];
+try{
+ db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,username TEXT UNIQUE,salt TEXT, hash TEXT,name TEXT,phone TEXT,role TEXT,created INTEGER,blocked_at INTEGER);
+ CREATE TABLE privacy_consents(a,b,c,d,e);CREATE TABLE sessions(token_hash,user_id);CREATE TABLE session_mfa(token_hash);
+ CREATE TABLE rides(id TEXT PRIMARY KEY,driver_id TEXT REFERENCES users(id));
+ INSERT INTO users VALUES('a','mini_a','salt','old','A','','user',1,NULL),('b','mini_b','salt','old','B','','user',1,NULL),('c','mini_c','salt','old','C','','user',1,NULL);
+ INSERT INTO rides VALUES('ride-a','a');INSERT INTO sessions VALUES('session-a','a'),('session-b','b');`);
+ migrateEmail(db);
+ db.exec("INSERT INTO verified_emails VALUES('a','a@example.test'),('b','b@example.test')");
+ const auth=createEmailAuth(db,{mailer:{secret:'isolated-test-key',async send(email,code){sent.push({email,code});if(fail)throw Object.assign(Error('test SMTP failure'),{code:'EAUTH'})}},hash:async(p,s)=>p+s,validPassword:p=>typeof p==='string'&&p.length>=8,jsonError:(message,status=400)=>Object.assign(Error(message),{status}),isUnavailable:()=>false,policyVersion:()=>1,clock:()=>now});
+ const call=(action,data,actor)=>auth.request('reset',action,data,actor);
+ const actor={id:'a'},other={id:'b'};
+ await assert.rejects(call('start',{}, {id:'c'}),{status:409});
+ await assert.rejects(call('start',{email:'b@example.test'},actor),{status:403});
+ assert.equal(sent.length,0);
+ await assert.rejects(call('start',{},actor),{status:503});
+ await assert.rejects(call('start',{},actor),{status:429});
+ const publicUnknown=await call('start',{email:'unknown@example.test'},null);
+ const publicFail=await call('start',{email:'b@example.test'},null);
+ assert.deepEqual(Object.keys(publicUnknown),Object.keys(publicFail),'Unauthenticated recovery stays neutral');
+ now+=60_001;fail=false;
+ const ch=await call('start',{},actor);
+ assert.equal(sent.at(-1).email,'a@example.test');
+ await assert.rejects(call('resend',ch,other),{status:400});
+ const data={...ch,code:sent.at(-1).code,password:'new-password',confirmPassword:'new-password'};
+ await assert.rejects(call('finish',data,other),{status:400});
+ assert.equal((await call('finish',data,actor)).ok,true);
+ assert.equal(db.prepare("SELECT driver_id FROM rides WHERE id='ride-a'").get().driver_id,'a');
+ assert.equal(db.prepare("SELECT count(*) n FROM sessions WHERE user_id='a'").get().n,0);
+ assert.equal(db.prepare("SELECT count(*) n FROM sessions WHERE user_id='b'").get().n,1);
+ assert.equal(db.prepare("SELECT email FROM verified_emails WHERE user_id='a'").get().email,'a@example.test');
+ console.log('PASS: missing email, own address only, SMTP error and cooldown, neutral public recovery, ownership, preserved identity and ride');
+}finally{db.close()}
