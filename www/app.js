@@ -87,37 +87,49 @@ async function loadEmailAuthConfig(){
   if(enabled===emailAuthAvailable&&!emailRequired)return;
   emailAuthAvailable=enabled;
   if(location.hash==='#/login'){const input=$('#reg-username');if(!input?.value&&!$('#reg-password')?.value)render();}
-  if(/^#\/email-(register|bind|reset)$/.test(location.hash))render();
+  if(/^#\/email-(register|bind|reset|account-reset)$/.test(location.hash))render();
   if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render();
  }catch{} // An unavailable config never blocks legacy sign-in.
 }
-function ownEmailStatus(){
- if(!emailAuthAvailable||!me()||me().role==='admin')return '';
+function loadOwnEmail(){
+ if(!emailAuthAvailable||!me()||me().role==='admin')return;
  const id=me().id;
  if(emailOwner!==id&&emailOwnerPending?.id!==id){
   accountEmail='';const pending={id,token:accessToken};emailOwnerPending=pending;
   Promise.resolve().then(()=>api('/email-auth/account')).then(data=>{
    if(me()?.id!==id||pending.token!==accessToken||emailOwnerPending!==pending)return;
    initialPassword=data.initialPassword===true;emailOwner=id;accountEmail=data.email||'';
-   if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render();
+   if((location.hash==='#/profile'&&!document.activeElement?.closest('form'))||['#/email-bind','#/email-account-reset'].includes(location.hash))render();
   }).catch(()=>{}).finally(()=>{if(emailOwnerPending===pending)emailOwnerPending=null});
  }
+}
+function ownEmailStatus(){
+ if(!emailAuthAvailable||!me()||me().role==='admin')return '';
+ loadOwnEmail();
+ const id=me().id;
  return `<section class="section-card"><h3>Электронная почта для входа</h3>${emailOwner===id&&accountEmail?`<p>${safe(accountEmail)} · подтверждена</p>`:'<p>Привяжите почту, чтобы входить и восстанавливать пароль.</p>'}
  <a class="btn btn-ghost" href="#/email-bind">${emailOwner===id&&accountEmail?'Сменить почту':'Привязать почту'}</a>
- ${emailOwner===id&&accountEmail?'<a class="btn btn-ghost" href="#/email-reset">Восстановить пароль</a>':''}</section>`;
+ ${emailOwner===id&&accountEmail?'<a class="btn btn-ghost" href="#/email-account-reset">Восстановить пароль</a>':''}</section>`;
 }
 const emailInput='<label class="field">Электронная почта<input type="email" name="email" maxlength="254" autocomplete="email" required></label>';
 const newPasswordInputs='<label class="field">Новый пароль<input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="128" required></label><label class="field">Повторите пароль<input type="password" name="confirmPassword" autocomplete="new-password" minlength="8" maxlength="128" required></label>';
 function emailAuthPage(purpose){
  if(mailFlow.purpose!==purpose)mailFlow={purpose,challengeId:''};
- const titles={register:'Регистрация по почте',bind:'Подтверждение почты',reset:'Восстановление пароля'};
- const back=purpose==='bind'?'#/profile':'#/login';
- if(purpose==='bind'&&(!me()||me().role==='admin'))return `<main class="page form-page">${empty('Действие недоступно','Войдите в аккаунт.')}<a href="${back}">Назад</a></main>`;
+ const titles={register:'Регистрация по почте',bind:'Подтверждение почты',reset:'Восстановление пароля','account-reset':'Восстановление пароля'};
+ const ownReset=purpose==='account-reset', requiresAccount=ownReset||purpose==='bind', isReset=ownReset||purpose==='reset';
+ const back=requiresAccount?'#/profile':'#/login';
+ if(requiresAccount&&(!me()||me().role==='admin'))return `<main class="page form-page">${empty('Действие недоступно','Войдите в аккаунт.')}<a href="${back}">Назад</a></main>`;
  if(!emailAuthAvailable)return `<main class="page form-page"><div class="page-head"><h1>${titles[purpose]}</h1></div><section class="section-card stack"><p>Отправка кодов на почту временно недоступна. Попробуйте позже.</p><button class="btn btn-ghost" data-action="email-config-retry">Проверить ещё раз</button><a href="${back}">Назад</a></section></main>`;
+ if(requiresAccount&&emailOwner!==me()?.id){
+  loadOwnEmail();
+  return `<main class="page form-page"><div class="page-head"><h1>${titles[purpose]}</h1></div><section class="section-card stack"><p>Проверяем почту аккаунта.</p><button class="btn btn-ghost" data-action="email-account-retry">Проверить ещё раз</button><a href="${back}">Назад</a></section></main>`;
+ }
+ if(ownReset&&!accountEmail)return `<main class="page form-page"><h1>Восстановление пароля</h1><section class="section-card stack"><p>Почта ещё не подтверждена. Привяжите её к этому профилю, не создавая новый аккаунт.</p><a class="btn btn-primary" href="#/email-bind">Привязать почту</a><a href="${back}">Назад</a></section></main>`;
  const started=!!mailFlow.challengeId;
- const fields=started?'<label class="field">Код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>'+(purpose==='reset'?newPasswordInputs:''):emailInput+(purpose==='bind'&&initialPassword&&emailOwner===me()?.id?newPasswordInputs:purpose==='bind'?'<label class="field">Текущий пароль<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>':purpose==='register'?'<label class="field">Имя<input name="name" autocomplete="name" maxlength="60" required></label><label class="field">Телефон для связи<input type="tel" name="phone" autocomplete="tel" maxlength="25" required></label>'+newPasswordInputs+`<label class="checkbox-line"><input type="checkbox" name="terms" required> Согласен с <a href="${safe(SERVER_BASE)}/privacy.html" target="_blank" rel="noopener">условиями обработки данных</a></label>`:'');
+ const targetEmail=ownReset?`<label class="field">Подтверждённая почта<input type="email" name="email" value="${safe(accountEmail)}" readonly></label>`:emailInput;
+ const fields=started?'<label class="field">Код из письма<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>'+(isReset?newPasswordInputs:''):targetEmail+(purpose==='bind'&&initialPassword&&emailOwner===me()?.id?newPasswordInputs:purpose==='bind'?'<label class="field">Текущий пароль<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>':purpose==='register'?'<label class="field">Имя<input name="name" autocomplete="name" maxlength="60" required></label><label class="field">Телефон для связи<input type="tel" name="phone" autocomplete="tel" maxlength="25" required></label>'+newPasswordInputs+`<label class="checkbox-line"><input type="checkbox" name="terms" required> Согласен с <a href="${safe(SERVER_BASE)}/privacy.html" target="_blank" rel="noopener">условиями обработки данных</a></label>`:'');
  return `<main class="page form-page"><div class="page-head"><h1>${titles[purpose]}</h1></div><section class="section-card stack">
- <p>${started?'Если письмо можно отправить на этот адрес, код придёт на почту. Проверьте также папку «Спам».':'Пришлём одноразовый код на почту.'}</p>
+ <p>${started?(ownReset?'Код принят почтовым сервером к отправке. Проверьте почту и папку «Спам».':'Если адрес доступен для восстановления, код придёт на почту. Проверьте также папку «Спам».'):(purpose==='reset'?'Введите подтверждённую почту. Если профиль создан через Telegram или MAX без почты, сначала войдите через мессенджер и привяжите её в профиле.':'Пришлём одноразовый код на почту.')}</p>
  <form id="email-auth-form" class="stack">${fields}<button type="submit" class="btn btn-primary">${started?'Подтвердить':'Отправить код'}</button>
  ${started?'<button type="button" class="small-link" data-action="email-resend">Отправить код ещё раз</button><button type="button" class="small-link" data-action="email-restart">Начать заново</button>':''}</form>
  <a href="${back}">Назад</a></section></main>`;
@@ -133,7 +145,7 @@ async function submitEmailAuth(action,fields){
   const result=await api('/email-auth/'+flow.purpose+'/'+action,'POST',{...fields,challengeId:flow.challengeId});
   if(flow!==mailFlow||location.hash!=='#/email-'+flow.purpose)return;
   if(action==='start'){flow.challengeId=result.challengeId;render();$('#email-auth-form')?.elements.namedItem('code')?.focus();return;}
-  if(action==='resend'){toast('Если адрес доступен, новый код отправлен.');return;}
+  if(action==='resend'){toast(flow.purpose==='account-reset'?'Новый код принят почтовым сервером к отправке.':'Если адрес доступен, новый код отправлен.');return;}
   mailFlow={purpose:'',challengeId:''};
   if(flow.purpose==='bind'){
    accountEmail='';emailOwner=null;
@@ -141,7 +153,7 @@ async function submitEmailAuth(action,fields){
    navigate('/profile');
   }else{
    accountTab='login';
-   if(flow.purpose==='reset'&&accessToken)clearRemoteSession();
+   if((flow.purpose==='reset'||flow.purpose==='account-reset')&&accessToken)clearRemoteSession();
    toast(flow.purpose==='register'?'Почта подтверждена. Войдите в аккаунт.':'Пароль изменён. Войдите заново.');
    navigate('/login');
   }
@@ -380,7 +392,7 @@ function render(){let hash='/search';try{hash=decodeURIComponent(location.hash.r
  if(!window.Capacitor&&route!=='search'&&document.querySelector('[data-yandex-web-loader]')){location.reload();return;}
  if(route==='bot-link'){page=botLinkPage(hash.split('/')[2]);active='profile'}
  else if(route==='login'){page=loginPage();active='profile'}
- else if(['email-register','email-bind','email-reset'].includes(route)){page=emailAuthPage(route.slice(6));active='profile'}
+ else if(['email-register','email-bind','email-reset','email-account-reset'].includes(route)){page=emailAuthPage(route.slice(6));active='profile'}
  else if(route==='search'){page=searchPage()}
  else if(route==='wanted'||route==='wanted-new'){page=wantedPage(route);active='search'}
  else if(route==='publish'){page=publishPage();active='trips'}
@@ -421,6 +433,7 @@ function handleAction(target){const action=target.dataset.action,id=target.datas
  case 'swap':{const a=$('#search-from'),b=$('#search-to');if(a&&b){[a.value,b.value]=[b.value,a.value]};break}
  case 'tab':tripsTab=target.dataset.tab;render();break;
  case 'email-config-retry':loadEmailAuthConfig();break;
+ case 'email-account-retry':loadOwnEmail();break;
  case 'account-tab':if(target.dataset.tab==='register'&&(emailRequired||emailAuthAvailable)){navigate('/email-register');break;}accountTab=target.dataset.tab;render();break;
  case 'email-resend':submitEmailAuth('resend',{});break;
  case 'email-restart':mailFlow={purpose:mailFlow.purpose,challengeId:''};render();break;

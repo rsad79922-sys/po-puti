@@ -311,10 +311,11 @@ async function handleApi(req,res,path,data){const method=req.method;
    const user=await miniAuth(data);
    return user?loggedIn(user,req,res):{chooseAccount:true};
  }
- const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
+ const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset|account-reset)\/(start|resend|finish)$/);
  if(emailRoute){
    checkRate(clientIp(req));
-   return emailAuth.request(emailRoute[1],emailRoute[2],data,emailRoute[1]==='bind'?requireActor(req):null);
+   const ownReset=emailRoute[1]==='account-reset';
+   return emailAuth.request(ownReset?'reset':emailRoute[1],emailRoute[2],data,ownReset||emailRoute[1]==='bind'?requireActor(req):null);
  }
  if(path==='/api/email-auth/account'&&method==='GET'){const user=requireActor(req);return {email:emailAuth.emailOf(user.id),initialPassword:needsInitialPassword(user)}}
  if(path==='/api/register' && method==='POST'){
