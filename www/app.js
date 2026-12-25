@@ -244,7 +244,7 @@ async function refreshRemote({fresh=false}={}){
     )) && data.users.some(user=>user.id===data.currentUserId);
    if(!validState)throw new Error('Сервер вернул неполные или некорректные данные. Сохранены предыдущие данные.');
    db={...data,search:db.search||{from:'',to:'',date:''},searchSubmitted:db.searchSubmitted||false,draft:db.draft||null};
-   if(bonusState.owner===data.currentUserId&&bonusState.data&&data.bonusCampaign)bonusState.data.campaign=data.bonusCampaign;
+   if(bonusState.owner===data.currentUserId&&bonusState.data&&data.bonusCampaign){bonusState.data.campaign=data.bonusCampaign;if(!bonusBusy&&['#/bonuses','#/profile'].includes(location.hash))bonusRefresh(true)}
    serverError='';
    lastStateSuccessAt=Date.now();
    adminData=null;
@@ -741,17 +741,17 @@ document.addEventListener('submit',async ev=>{
 
 bindNativePush().catch(()=>{});
 bindRuStorePush().catch(()=>{});
-window.addEventListener('hashchange',()=>{if(typeof rememberBotLink==='function')rememberBotLink();render();scrollTo({top:0})});
+window.addEventListener('hashchange',()=>{if(typeof rememberBotLink==='function')rememberBotLink();render();if(!bonusBusy&&['#/bonuses','#/profile'].includes(location.hash))bonusRefresh(true);scrollTo({top:0})});
 window.addEventListener('online',()=>{loadEmailAuthConfig();render();toast('Соединение восстановлено');if(remoteMode&&accessToken)refreshRemote({fresh:true})});
 window.addEventListener('offline',()=>render());
 // Foreground-only location and rewards. Never change booking or confirmation flows.
 let bonusState={owner:null,data:null,loading:false,error:''},bonusAdmin={data:null,loading:false,error:''},bonusSamples=new Set(),bonusBusy=false,bonusGeoNotice='';
 const bonusStatus={pending:'Ожидает проверки',approved:'Доступно к выплате',paid:'Выплачено',rejected:'Отклонено'};
 function bonusCurrent(){return bonusState.owner===me()?.id?bonusState.data:null}
-function bonusRefresh(){
+function bonusRefresh(force=false){
  const owner=me()?.id;if(!remoteMode||!owner||me()?.role==='admin'||insideTelegramMiniApp)return;
  if(bonusState.owner!==owner){bonusState={owner,data:null,loading:false,error:''};bonusSamples=new Set()}
- if(bonusState.loading||bonusState.data)return;
+ if(bonusState.loading||bonusState.data&&!force)return;
  const token=accessToken,state=bonusState;state.loading=true;
  api('/bonus').then(data=>{if(token!==accessToken||state!==bonusState)return;state.data=data;state.error='';document.querySelector('[data-bonus-panel]')?.remove();if(location.hash==='#/bonuses'||(nativeBridge()&&location.hash==='#/search'))render();else bonusAttach(location.hash.split('/')[1]||'search');}).catch(e=>{if(token===accessToken)state.error=e.message}).finally(()=>state.loading=false);
 }
@@ -766,7 +766,7 @@ function bonusPage(){
  const state=bonusCurrent();if(!me()||me().role==='admin'||insideTelegramMiniApp)return '<main class="page"><h1>Мои бонусы</h1><p>Раздел доступен участникам акции.</p></main>';
  if(!state)return '<main class="page"><h1>Мои бонусы</h1><p>Загружаем данные…</p><button class="btn btn-ghost" data-bonus-action="refresh">Обновить</button></main>';
  const sums=Object.fromEntries(Object.keys(bonusStatus).map(k=>[k,state.totals?.[k]||0]));
- return `<main class="page"><h1>Мои бонусы</h1><section class="section-card"><p>${state.campaign.active?'Акция действует':'Сейчас акция выключена.'}</p>${bonusTerms(state.campaign)}<p>${state.verified?'Номер подтверждён.':'Для участия нужен подтверждённый номер. Войдите в MAX и привяжите свой существующий аккаунт; новый аккаунт создавать не нужно.'}</p>${bonusPhoneButton()}</section><section class="section-card"><h2>Баланс</h2>${Object.keys(bonusStatus).map(k=>`<p>${bonusStatus[k]}: <b>${bonusMoney(sums[k])}</b></p>`).join('')}</section><section class="section-card"><h2>История начислений</h2>${state.items.map(x=>`<p><b>${bonusMoney(x.amount)}</b> · ${x.kind==='driver'?'Водитель':'Пассажир'} · ${bonusStatus[x.status]}<br><small>${safe(x.reason)}</small> <a href="#/ride/${safe(x.rideId)}">Поездка</a></p>`).join('')||'<p>Начислений пока нет.</p>'}</section></main>`;
+ return `<main class="page"><h1>Мои бонусы</h1><button class="small-link" data-bonus-action="refresh">Обновить</button><section class="section-card"><p>${state.campaign.active?'Акция действует':'Сейчас акция выключена.'}</p>${bonusTerms(state.campaign)}<p>${state.verified?'Номер подтверждён.':'Для участия нужен подтверждённый номер. Войдите в MAX и привяжите свой существующий аккаунт; новый аккаунт создавать не нужно.'}</p>${bonusPhoneButton()}</section><section class="section-card"><h2>Баланс</h2>${Object.keys(bonusStatus).map(k=>`<p>${bonusStatus[k]}: <b>${bonusMoney(sums[k])}</b></p>`).join('')}</section><section class="section-card"><h2>История начислений</h2>${state.items.map(x=>`<p><b>${bonusMoney(x.amount)}</b> · ${x.kind==='driver'?'Водитель':'Пассажир'} · ${bonusStatus[x.status]}<br><small>${safe(x.reason)}</small> <a href="#/ride/${safe(x.rideId)}">Поездка</a></p>`).join('')||'<p>Начислений пока нет.</p>'}</section></main>`;
 }
 function bonusAttach(route){
  if(!remoteMode||!me())return;
@@ -834,7 +834,7 @@ document.addEventListener('click',async e=>{
  try{
   const action=el.dataset.bonusAction;
   if(action==='open-max'){const url='https://max.ru/se1000013621_bot?startapp';if(nativeBridge())await nativeBridge().openExternal({url});else window.open(url,'_blank','noopener,noreferrer');return}
-  if(action==='refresh'){bonusReload();return}if(action==='admin-refresh'){bonusAdmin={data:null,loading:false,error:''};render();return}
+  if(action==='refresh'){bonusRefresh(true);return}if(action==='admin-refresh'){bonusAdmin={data:null,loading:false,error:''};render();return}
   if(action==='locate'){
     await bonusLocate();
   }
