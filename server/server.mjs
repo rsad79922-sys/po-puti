@@ -5,6 +5,7 @@
  * Behind an HTTPS reverse proxy; never expose this directly on the public internet.
  */
 import {createMiniAuth} from './mini-auth.mjs';
+import {migrateBonuses,createBonuses} from './bonuses.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -77,6 +78,8 @@ await migrateCommunityPublications(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
+migrateBonuses(database);
+const bonuses=createBonuses(life);
 const handleAdmin=adminApi(life);
 const wanted=passengerWanted(database,life);
 const busCache=prepareTimetableCache(new DatabaseSync(':memory:'));
@@ -85,6 +88,7 @@ let stopping=false,pushInFlight=null;
 function background(){
  if(stopping)return;
  try{wanted.tick();buses.purgeExpired();privacy.purgeMedia();life.tick()}catch{console.error('[lifecycle-worker] failed; see protected worker state')}
+ try{bonuses.scan();bonuses.cleanup()}catch{console.error('[bonus-worker] failed')}
  if(pushInFlight)return;
  pushInFlight=processPush(life,pushTransport,{shouldStop:()=>stopping}).catch(()=>{life.run("UPDATE background_state SET last_error='Worker failed' WHERE name='push'");console.error('[push-worker] failed')}).finally(()=>{pushInFlight=null});
 }
@@ -272,7 +276,7 @@ function state(actor){
  visibleReviews.sort((a,b)=>b.created-a.created);
  const reviews=[...new Map(visibleReviews.map(r=>[r.id,r])).values()].map(r=>({id:r.id,rideId:r.ride_id,driverId:r.driver_id,authorId:r.author_id,author:r.author,score:r.score,text:r.text,moderationStatus:r.moderation_status,date:new Date(r.created).toISOString().slice(0,10)}));
  const messages=rows('SELECT * FROM messages WHERE from_id=? OR to_id=? ORDER BY created DESC LIMIT 1000',actor.id,actor.id).map(m=>({id:m.id,rideId:m.ride_id,fromId:m.from_id,toId:m.to_id,text:m.text,created:m.created}));
- return {decisions:rows("SELECT d.id,d.ride_id rideId,d.report_id reportId,d.decision,d.comment,d.created_at createdAt FROM moderation_decisions d JOIN rides r ON r.id=d.ride_id WHERE r.driver_id=? OR EXISTS(SELECT 1 FROM requests WHERE ride_id=r.id AND user_id=? AND status='accepted') OR EXISTS(SELECT 1 FROM reports WHERE id=d.report_id AND author_id=?) ORDER BY d.created_at DESC LIMIT 100",actor.id,actor.id,actor.id),serverNow:now(),currentUserId:actor.id,users,rides,requests:reqs.filter(r=>r.user_id===actor.id||life.describe(rideById(r.ride_id)).phase==='scheduled').map(r=>({id:r.id,rideId:r.ride_id,userId:r.user_id,status:r.expired_at?'expired':r.status,seats:r.seats,created:r.created})),notifications,unreadCount:q('SELECT COUNT(*) n FROM notifications WHERE recipient_id=? AND read=0',actor.id).n,reviews:[...reviews.map(r=>({...r,source:'legacy',isAuto:false,isPublished:r.moderationStatus!=='blocked'})),...life.reviewsFor(actor.id,visibleIds)],messages,reports:rows('SELECT id,ride_id rideId,reason,details,status,decision,created FROM reports WHERE author_id=? ORDER BY created DESC LIMIT 100',actor.id),participations:rides.filter(r=>r.driverId===actor.id||reqs.some(q=>q.ride_id===r.id&&q.user_id===actor.id&&q.status==='accepted')).map(r=>life.participation(rideById(r.id),actor.id))};
+ return {bonusCampaign:bonuses.publicConfig(),decisions:rows("SELECT d.id,d.ride_id rideId,d.report_id reportId,d.decision,d.comment,d.created_at createdAt FROM moderation_decisions d JOIN rides r ON r.id=d.ride_id WHERE r.driver_id=? OR EXISTS(SELECT 1 FROM requests WHERE ride_id=r.id AND user_id=? AND status='accepted') OR EXISTS(SELECT 1 FROM reports WHERE id=d.report_id AND author_id=?) ORDER BY d.created_at DESC LIMIT 100",actor.id,actor.id,actor.id),serverNow:now(),currentUserId:actor.id,users,rides,requests:reqs.filter(r=>r.user_id===actor.id||life.describe(rideById(r.ride_id)).phase==='scheduled').map(r=>({id:r.id,rideId:r.ride_id,userId:r.user_id,status:r.expired_at?'expired':r.status,seats:r.seats,created:r.created})),notifications,unreadCount:q('SELECT COUNT(*) n FROM notifications WHERE recipient_id=? AND read=0',actor.id).n,reviews:[...reviews.map(r=>({...r,source:'legacy',isAuto:false,isPublished:r.moderationStatus!=='blocked'})),...life.reviewsFor(actor.id,visibleIds)],messages,reports:rows('SELECT id,ride_id rideId,reason,details,status,decision,created FROM reports WHERE author_id=? ORDER BY created DESC LIMIT 100',actor.id),participations:rides.filter(r=>r.driverId===actor.id||reqs.some(q=>q.ride_id===r.id&&q.user_id===actor.id&&q.status==='accepted')).map(r=>life.participation(rideById(r.id),actor.id))};
 }
 function searchPrivate(params,size=50){
  const from=clean(params.get('from'),100),to=clean(params.get('to'),100),date=clean(params.get('date'),10),offset=Number(params.get('offset')||0),seats=Number(params.get('seats')||1);
@@ -337,6 +341,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  life.tick();
  const params=new URL(req.url,'http://localhost').searchParams;
  if(path.startsWith('/api/admin/')){requireAdmin(actor);const verified=q('SELECT verified_at FROM session_mfa WHERE token_hash=?',sha(requestToken(req)))?.verified_at;if((mfa.required()||mfa.get(actor.id)?.enabled)&&path!=='/api/admin/mfa/enroll'&&path!=='/api/admin/mfa/verify'&&(!verified||now()-verified>8*3600000))throw jsonError('Требуется подтверждение MFA',403);}
+ if(path==='/api/bonus'||path.startsWith('/api/bonus/')||path==='/api/admin/bonus'||path.startsWith('/api/admin/bonus/')){if(method==='POST')checkRate('bonus:'+actor.id);return bonuses.handle(actor,path,method,data);}
  if(path.startsWith('/api/bots/')||path.startsWith('/api/admin/bots/')){if(method==='POST')checkRate('bots-api:'+actor.id);return bots.api(actor,path.startsWith('/api/admin/bots/')?req.url:path,method,data);}
  if(path==='/api/admin/v5/external'&&method==='GET')return {timetables:buses.status(),providers:rows('SELECT * FROM external_provider_state'),dueJobs:q('SELECT COUNT(*) n FROM lifecycle_due WHERE next_run_at<=?',now()).n};
  if(path==='/api/admin/v5/deletion-requests'&&method==='GET')return {items:rows('SELECT d.user_id userId,d.requested_at requestedAt,d.status,u.username FROM deletion_requests d JOIN users u ON u.id=d.user_id ORDER BY d.requested_at LIMIT 100')};
@@ -498,7 +503,7 @@ async function serveStatic(req,res,pathname){
   const inline=body.toString('utf8').match(/<script>([\s\S]*?)<\/script>/)?.[1];
   const hash=crypto.createHash('sha256').update(inline||'').digest('base64');
   const adOrigins=process.env.ADS_ENABLED==='true'&&process.env.ADS_TERMS_CONFIRMED==='true'?String(process.env.ADS_WEB_CSP_ORIGINS||'').split(',').map(s=>s.trim()).filter(s=>{try{const u=new URL(s);return !s.includes('*')&&u.protocol==='https:'&&u.origin===s&&!u.username&&!u.password}catch{return false}}).join(' '):'';
-  res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'sha256-"+hash+"' "+adOrigins+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: "+adOrigins+"; connect-src 'self' "+adOrigins+"; frame-src https://yandex.ru https://yandex.st https://yastatic.net "+adOrigins+"; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  res.setHeader('content-security-policy',"default-src 'self'; script-src 'self' 'sha256-"+hash+"' https://st.max.ru "+adOrigins+"; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: "+adOrigins+"; connect-src 'self' "+adOrigins+"; frame-src https://yandex.ru https://yandex.st https://yastatic.net "+adOrigins+"; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
  }
  res.writeHead(200,{'content-type':mime[extname(file)]||'application/octet-stream','x-content-type-options':'nosniff','cache-control':extname(file)==='.html'?'no-store':'no-cache','content-length':body.length});
  res.end(req.method==='HEAD'?undefined:body);
@@ -521,7 +526,7 @@ const server=http.createServer(async(req,res)=>{
  if(origin&&originAllowed){res.setHeader('access-control-allow-origin',origin);res.setHeader('vary','Origin');res.setHeader('access-control-allow-headers','Content-Type, Authorization, X-Po-Puti-Session');res.setHeader('access-control-allow-methods','GET, POST, OPTIONS')}
  res.setHeader('x-content-type-options','nosniff');res.setHeader('referrer-policy','strict-origin-when-cross-origin');
  res.setHeader('x-frame-options','DENY');
- res.setHeader('permissions-policy','camera=(), microphone=(), geolocation=()');
+ res.setHeader('permissions-policy','camera=(), microphone=(), geolocation=(self)');
  if(reqUrl.pathname.startsWith('/api/')&&req.method==='POST'){
   if(!String(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))throw jsonError('Требуется application/json',415);
   // Cookies require same-origin requests; native/API callers use Bearer auth.

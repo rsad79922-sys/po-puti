@@ -120,6 +120,7 @@ async function syncNativeSearch(){
   await bridge.addListener('place',data=>{if(['from','to'].includes(data.side)){db.search[data.side+'Code']=data.code;save();runUnifiedSearch()}});
   await bridge.addListener('navigate',data=>{nativeSearchVisible=false;if(['trips','notifications','profile'].includes(data.route))navigate('/'+data.route)});
   await bridge.addListener('refreshSearch',()=>{featureState.queryKey='';runUnifiedSearch()});
+  await bridge.addListener('bonusGeo',bonusNativeGeo);
   await bridge.addListener('morePrivate',loadMorePrivate);
   await bridge.addListener('more',()=>runUnifiedSearch(true));
   await bridge.addListener('adConsent',data=>{featureState.consent=data.granted===true;safeStorage.setItem(consentStorageKey(),String(featureState.consent));api('/privacy/consent','POST',{category:'advertising',granted:featureState.consent}).catch(()=>{});render()});
@@ -131,7 +132,7 @@ async function syncNativeSearch(){
  }
  if(!session||session!==accessToken||location.hash!=='#/search')return;
  const items=unifiedResults().map(r=>r.type==='bus_service'?r:{type:'private_ride',id:r.id,from:r.from,to:r.to,date:r.date,time:r.time,price:r.price,available:seatsLeft(r),driver:user(r.driverId).name,car:r.car});
- nativeSearchVisible=true;await bridge.showSearch({wantedEnabled:wantedState.enabled===true,query:db.search,filter:featureState.filter,items,choices:featureState.filter!=='private'?featureState.choices:{},hasMore:featureState.filter!=='private'&&featureState.bus.nextOffset!=null,hasMorePrivate:featureState.filter!=='bus'&&!!featureState.privateCursor,expiresAt:featureState.filter!=='private'?(featureState.bus.expiresAt||0):0,status:featureState.filter!=='private'?busStatus().replace(/<[^>]*>/g,''):'',ads:featureState.config?.ads||{enabled:false},consent:featureState.consent});if(session!==accessToken||location.hash!=='#/search'){nativeSearchVisible=false;await bridge.closeSearch()}
+ nativeSearchVisible=true;await bridge.showSearch({bonusGeo:bonusCurrent()?{...bonusCurrent().geo,notice:bonusGeoNotice}:null,wantedEnabled:wantedState.enabled===true,query:db.search,filter:featureState.filter,items,choices:featureState.filter!=='private'?featureState.choices:{},hasMore:featureState.filter!=='private'&&featureState.bus.nextOffset!=null,hasMorePrivate:featureState.filter!=='bus'&&!!featureState.privateCursor,expiresAt:featureState.filter!=='private'?(featureState.bus.expiresAt||0):0,status:featureState.filter!=='private'?busStatus().replace(/<[^>]*>/g,''):'',ads:featureState.config?.ads||{enabled:false},consent:featureState.consent});if(session!==accessToken||location.hash!=='#/search'){nativeSearchVisible=false;await bridge.closeSearch()}
 }
 function privacyMarkup(){return `<section class="section-card"><h3>Конфиденциальность</h3><a href="${safe(SERVER_BASE)}/privacy.html" target="_blank" rel="noopener">Политика и источники данных</a><p><button class="small-link" data-request-deletion>Удалить аккаунт</button></p>${me()?.role==='admin'?'<button class="small-link" data-mfa-enroll>Настроить MFA администратора</button><p><button class="small-link" data-mfa-stepup>Подтвердить MFA</button></p>':''}</section>`}
 document.addEventListener('change',e=>{
