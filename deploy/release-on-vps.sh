@@ -116,6 +116,12 @@ else
 fi
 tar -tzf "$UPLOAD_BACKUP" >/dev/null
 
+# Preserve a stable HMAC key for bonus identity. No campaign is activated.
+# The private file itself is never published or printed. Refuse rotation.
+if [[ -f "$CANDIDATE/deploy/prepare-bonus-key.mjs" ]]; then
+  node "$CANDIDATE/deploy/prepare-bonus-key.mjs" /etc/po-puti/po-puti.env "$DB" "$BACKUP_ROOT/po-puti-$SHORT_SHA-bonus-env-$(date -u +%Y%m%dT%H%M%SZ).backup"
+fi
+
 # Rollback previous source on failing service start or health check.
 DEPLOY_STARTED=0
 DEPS_CHANGED=0
