@@ -31,7 +31,11 @@ services = {s.get(ns+'name'):s for s in app.findall('service')}
 assert 'com.capacitorjs.plugins.pushnotifications.MessagingService' not in services, 'Only guarded data-only handler may receive FCM'
 assert services['ru.poputi.app.PoPutiFcmMessagingService'].get(ns+'exported') == 'false'
 permissions = {p.get(ns+'name') for p in manifest.findall('uses-permission')}
-forbidden = {'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION',
+# The opt-in location feature needs only visible-app location; continue to reject
+# background tracking and unrelated sensitive permissions.
+foreground_location = {'android.permission.ACCESS_FINE_LOCATION', 'android.permission.ACCESS_COARSE_LOCATION'}
+assert foreground_location <= permissions, 'Foreground location permission missing'
+forbidden = {'android.permission.ACCESS_BACKGROUND_LOCATION', 'android.permission.FOREGROUND_SERVICE_LOCATION',
              'android.permission.READ_CONTACTS', 'android.permission.READ_SMS', 'android.permission.READ_CALL_LOG',
              'android.permission.RECORD_AUDIO', 'android.permission.MANAGE_EXTERNAL_STORAGE'}
 assert not permissions & forbidden, 'Unexpected sensitive permissions: '+str(permissions & forbidden)

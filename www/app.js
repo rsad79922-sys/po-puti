@@ -831,8 +831,23 @@ document.addEventListener('click',async e=>{
  try{
   const action=el.dataset.bonusAction;
   if(action==='refresh'){bonusReload();return}if(action==='admin-refresh'){bonusAdmin={data:null,loading:false,error:''};render();return}
-  if(action==='locate'){const c=await bonusPosition();if(token!==accessToken)return;const d=await api('/bonus/location','POST',{consent:true,latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy});toast(d.city?'Определён город: '+d.city:'Город не найден. Укажите его вручную.')}
-  if(action==='decline'){const city=bonusCurrent()?.geo.city;await api('/bonus/location','POST',{consent:false});if(city&&db.search?.from===city&&!db.searchSubmitted)db.search.from='';toast('Геолокация отключена.')}
+  if(action==='locate'){
+    const oldCity=bonusCurrent()?.geo.city,searchAtClick=document.querySelector('#search-form'),fromAtClick=searchAtClick?.elements.from.value;
+    const c=await bonusPosition();if(token!==accessToken)return;
+    const d=await api('/bonus/location','POST',{consent:true,latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy});if(token!==accessToken)return;
+    if(d.city){
+      const liveForm=document.querySelector('#search-form'),from=liveForm?.elements.from;
+      // Clicking "Locate" in Search explicitly requests the origin; do not overwrite a manual edit made while waiting.
+      if(from&&searchAtClick&&from.value===fromAtClick){
+        db.search={from:d.city,to:liveForm.elements.to.value,date:liveForm.elements.date.value};from.value=d.city;
+        db.searchSubmitted=false;featureState.epoch++;featureState.queryKey='';featureState.private=null;featureState.privateCursor=null;featureState.bus={items:[],status:'idle'};featureState.choices={};save();
+      }else if(!searchAtClick&&(!db.search?.from||db.search.from===oldCity||(db.search.from==='Москва'&&db.search.to==='Санкт-Петербург'))){
+        db.search={...db.search,from:d.city};delete db.search.fromCode;db.searchSubmitted=false;save();
+      }
+    }
+    toast(d.city?'Определён город: '+d.city:'Город не найден. Укажите его вручную.')
+  }
+  if(action==='decline'){const city=bonusCurrent()?.geo.city;await api('/bonus/location','POST',{consent:false});if(token!==accessToken)return;if(city&&db.search?.from===city&&!db.searchSubmitted){const from=document.querySelector('#search-form [name=from]');if(!from||from.value===city){if(from)from.value='';db.search.from='';save()}}toast('Геолокация отключена.')}
   if(action==='verify'){const bridge=await bonusBridge(),contact=await bridge.requestContact();if(token!==accessToken)return;await api('/bonus/phone','POST',{consent:true,phone:contact.phone,authDate:String(contact.authDate||''),hash:contact.hash});toast('Номер подтверждён.')}
   if(token===accessToken){bonusReload();render()}
  }catch(err){toast(err.message||'Не удалось выполнить запрос.')}finally{bonusBusy=false;el.disabled=false}
