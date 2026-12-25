@@ -268,7 +268,7 @@ async function refreshRemote({fresh=false}={}){
  return stateRefreshInFlight;
 }
 function clearRemoteSession(preserveCookieMarker=false){
- bonusState={owner:null,data:null,loading:false,error:''};bonusAdmin={data:null,loading:false,error:''};bonusSamples=new Set();
+ bonusState={owner:null,data:null,loading:false,error:''};bonusAdmin={data:null,loading:false,error:''};bonusSamples=new Set();bonusGeoNotice='';
  if(typeof resetBotUi==='function')resetBotUi();
  emailOwner=null;emailOwnerPending=null;accountEmail='';mailFlow={purpose:'',challengeId:''};
  pendingPushPath=null;pendingRuStoreRecipient=null;
@@ -745,7 +745,7 @@ window.addEventListener('hashchange',()=>{if(typeof rememberBotLink==='function'
 window.addEventListener('online',()=>{loadEmailAuthConfig();render();toast('Соединение восстановлено');if(remoteMode&&accessToken)refreshRemote({fresh:true})});
 window.addEventListener('offline',()=>render());
 // Foreground-only location and rewards. Never change booking or confirmation flows.
-let bonusState={owner:null,data:null,loading:false,error:''},bonusAdmin={data:null,loading:false,error:''},bonusSamples=new Set(),bonusBusy=false;
+let bonusState={owner:null,data:null,loading:false,error:''},bonusAdmin={data:null,loading:false,error:''},bonusSamples=new Set(),bonusBusy=false,bonusGeoNotice='';
 const bonusStatus={pending:'Ожидает проверки',approved:'Доступно к выплате',paid:'Выплачено',rejected:'Отклонено'};
 function bonusCurrent(){return bonusState.owner===me()?.id?bonusState.data:null}
 function bonusRefresh(){
@@ -753,12 +753,15 @@ function bonusRefresh(){
  if(bonusState.owner!==owner){bonusState={owner,data:null,loading:false,error:''};bonusSamples=new Set()}
  if(bonusState.loading||bonusState.data)return;
  const token=accessToken,state=bonusState;state.loading=true;
- api('/bonus').then(data=>{if(token!==accessToken||state!==bonusState)return;state.data=data;state.error='';document.querySelector('[data-bonus-panel]')?.remove();if(location.hash==='#/bonuses')render();else bonusAttach(location.hash.split('/')[1]||'search');}).catch(e=>{if(token===accessToken)state.error=e.message}).finally(()=>state.loading=false);
+ api('/bonus').then(data=>{if(token!==accessToken||state!==bonusState)return;state.data=data;state.error='';document.querySelector('[data-bonus-panel]')?.remove();if(location.hash==='#/bonuses'||(nativeBridge()&&location.hash==='#/search'))render();else bonusAttach(location.hash.split('/')[1]||'search');}).catch(e=>{if(token===accessToken)state.error=e.message}).finally(()=>state.loading=false);
 }
 function bonusReload(){bonusState.data=null;bonusRefresh()}
 function bonusMoney(n){return Number(n||0).toLocaleString('ru-RU')+' ₽'}
 function bonusTerms(c){return c?.active?`<p>${safe(c.driverText)} <b>${bonusMoney(c.driver)}</b> · ${safe(c.passengerText)} <b>${bonusMoney(c.passenger)}</b></p><p class="tiny muted">Маршруты: ${c.routes.map(r=>safe(r.join(' ↔ '))).join(', ')}. Лимит водителю ${bonusMoney(c.driverCap)}. Выплаты после проверки администратора, до исчерпания бюджета.</p>`:''}
-function bonusPhoneButton(){return insideMax&&(!bonusCurrent()?.verified)?'<button class="btn btn-primary" data-bonus-action="verify">Подтвердить номер через MAX</button>':''}
+function bonusPhoneButton(){
+ const state=bonusCurrent();if(!state?.campaign.active||state.verified)return '';
+ return insideMax?'<button class="btn btn-primary" data-bonus-action="verify">Подтвердить номер через MAX</button>':'<button class="btn btn-ghost" data-bonus-action="open-max">Открыть MAX для подтверждения номера</button>';
+}
 function bonusPage(){
  const state=bonusCurrent();if(!me()||me().role==='admin'||insideTelegramMiniApp)return '<main class="page"><h1>Мои бонусы</h1><p>Раздел доступен участникам акции.</p></main>';
  if(!state)return '<main class="page"><h1>Мои бонусы</h1><p>Загружаем данные…</p><button class="btn btn-ghost" data-bonus-action="refresh">Обновить</button></main>';
@@ -830,28 +833,50 @@ document.addEventListener('click',async e=>{
  const token=accessToken;bonusBusy=true;el.disabled=true;
  try{
   const action=el.dataset.bonusAction;
+  if(action==='open-max'){const url='https://max.ru/se1000013621_bot?startapp';if(nativeBridge())await nativeBridge().openExternal({url});else window.open(url,'_blank','noopener,noreferrer');return}
   if(action==='refresh'){bonusReload();return}if(action==='admin-refresh'){bonusAdmin={data:null,loading:false,error:''};render();return}
   if(action==='locate'){
-    const oldCity=bonusCurrent()?.geo.city,searchAtClick=document.querySelector('#search-form'),fromAtClick=searchAtClick?.elements.from.value;
+    await bonusLocate();
+  }
+  if(action==='decline'){await bonusDecline()}
+  if(action==='verify'){const bridge=await bonusBridge(),contact=await bridge.requestContact();if(token!==accessToken)return;await api('/bonus/phone','POST',{consent:true,phone:contact.phone,authDate:String(contact.authDate||''),hash:contact.hash});toast('Номер подтверждён.')}
+  if(token===accessToken){bonusReload();render()}
+ }catch(err){toast(err.message||'Не удалось выполнить запрос.')}finally{bonusBusy=false;el.disabled=false}
+});
+async function bonusLocate(nativeQuery=null){
+    const token=accessToken,oldCity=bonusCurrent()?.geo.city,searchAtClick=document.querySelector('#search-form'),fromAtClick=searchAtClick?.elements.from.value;
     const c=await bonusPosition();if(token!==accessToken)return;
     const d=await api('/bonus/location','POST',{consent:true,latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy});if(token!==accessToken)return;
     if(d.city){
       const liveForm=document.querySelector('#search-form'),from=liveForm?.elements.from;
       // Clicking "Locate" in Search explicitly requests the origin; do not overwrite a manual edit made while waiting.
-      if(from&&searchAtClick&&from.value===fromAtClick){
+      if(nativeQuery&&location.hash==='#/search'){
+        db.search={from:d.city,to:String(nativeQuery.to||''),date:String(nativeQuery.date||'')};
+        if(from)from.value=d.city;
+        db.searchSubmitted=false;featureState.epoch++;featureState.queryKey='';featureState.private=null;featureState.privateCursor=null;featureState.bus={items:[],status:'idle'};featureState.choices={};save();
+      }else if(from&&searchAtClick&&from.value===fromAtClick){
         db.search={from:d.city,to:liveForm.elements.to.value,date:liveForm.elements.date.value};from.value=d.city;
         db.searchSubmitted=false;featureState.epoch++;featureState.queryKey='';featureState.private=null;featureState.privateCursor=null;featureState.bus={items:[],status:'idle'};featureState.choices={};save();
       }else if(!searchAtClick&&(!db.search?.from||db.search.from===oldCity||(db.search.from==='Москва'&&db.search.to==='Санкт-Петербург'))){
         db.search={...db.search,from:d.city};delete db.search.fromCode;db.searchSubmitted=false;save();
       }
     }
-    toast(d.city?'Определён город: '+d.city:'Город не найден. Укажите его вручную.')
-  }
-  if(action==='decline'){const city=bonusCurrent()?.geo.city;await api('/bonus/location','POST',{consent:false});if(token!==accessToken)return;if(city&&db.search?.from===city&&!db.searchSubmitted){const from=document.querySelector('#search-form [name=from]');if(!from||from.value===city){if(from)from.value='';db.search.from='';save()}}toast('Геолокация отключена.')}
-  if(action==='verify'){const bridge=await bonusBridge(),contact=await bridge.requestContact();if(token!==accessToken)return;await api('/bonus/phone','POST',{consent:true,phone:contact.phone,authDate:String(contact.authDate||''),hash:contact.hash});toast('Номер подтверждён.')}
-  if(token===accessToken){bonusReload();render()}
- }catch(err){toast(err.message||'Не удалось выполнить запрос.')}finally{bonusBusy=false;el.disabled=false}
-});
+    bonusGeoNotice=d.city?'Определён город: '+d.city:'Город не найден. Укажите его вручную.';toast(bonusGeoNotice)
+}
+async function bonusDecline(){
+ const token=accessToken,city=bonusCurrent()?.geo.city;await api('/bonus/location','POST',{consent:false});if(token!==accessToken)return;
+ if(city&&db.search?.from===city&&!db.searchSubmitted){const from=document.querySelector('#search-form [name=from]');if(!from||from.value===city){if(from)from.value='';db.search.from='';save()}}
+ bonusGeoNotice='Геолокация отключена.';toast(bonusGeoNotice)
+}
+async function bonusNativeGeo(data){
+ if(bonusBusy||!bonusCurrent()||!['locate','decline'].includes(data.action))return;
+ const token=accessToken;bonusBusy=true;bonusGeoNotice='';
+ try{
+  if(data.action==='locate')await bonusLocate(data);else await bonusDecline();
+  if(token===accessToken)bonusReload();
+ }catch(err){if(token===accessToken){bonusGeoNotice=err.message||'Геолокация недоступна.';toast(bonusGeoNotice)}}
+ finally{bonusBusy=false;if(token===accessToken)render()}
+}
 document.addEventListener('submit',async e=>{
  const form=e.target;if(form.id!=='bonus-config-form'&&!form.dataset.bonusDecision)return;e.preventDefault();if(bonusBusy||me()?.role!=='admin')return;
  bonusBusy=true;const token=accessToken;

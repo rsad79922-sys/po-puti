@@ -53,7 +53,7 @@ public class SharedUiSmokeTest {
                 CountDownLatch done = new CountDownLatch(1);
                 AtomicReference<String> result = new AtomicReference<>("");
                 scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript(
-                    "JSON.stringify({ready:!!document.getElementById('reg-username'),platform:window.Capacitor&&Capacitor.getPlatform(),push:!!(window.Capacitor&&Capacitor.isPluginAvailable('PushNotifications')),downloadBannerEligible:typeof androidBrowserDownloadEligible==='function'&&androidBrowserDownloadEligible(),title:document.title})",
+                    "JSON.stringify({ready:!!document.getElementById('reg-username'),platform:window.Capacitor&&Capacitor.getPlatform(),push:!!(window.Capacitor&&Capacitor.isPluginAvailable('PushNotifications')),downloadBannerEligible:typeof androidBrowserDownloadEligible==='function'&&androidBrowserDownloadEligible(),geo:!!(window.Capacitor&&Capacitor.isPluginAvailable('Geolocation')),title:document.title})",
                     answer -> { result.set(answer); done.countDown(); }
                 ));
                 assertTrue("WebView callback must complete", done.await(5, TimeUnit.SECONDS));
@@ -65,6 +65,7 @@ public class SharedUiSmokeTest {
             assertTrue("Real Capacitor bridge must report Android: " + value, value.contains("\"platform\":\"android\""));
             assertTrue("Installed APK must hide the browser download banner: " + value, value.contains("\"downloadBannerEligible\":false"));
             assertTrue("Native push plugin must be registered: " + value, value.contains("\"push\":true"));
+            assertTrue("Foreground geolocation plugin must be registered: " + value, value.contains("\"geo\":true"));
             CountDownLatch rustoreCheck = new CountDownLatch(1);
             AtomicReference<String> rustoreValue = new AtomicReference<>("");
             scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript("Capacitor.isPluginAvailable('PoPutiRuStorePush')", answer->{rustoreValue.set(answer);rustoreCheck.countDown();}));
@@ -88,7 +89,7 @@ public class SharedUiSmokeTest {
             // Exercise the real native plugin without registering users or calling the production API.
             CountDownLatch nativeDone = new CountDownLatch(1);
             scenario.onActivity(activity -> activity.getBridge().getWebView().evaluateJavascript(
-                "(async()=>{const p=Capacitor.Plugins.PoPutiFeatures;await p.setToken({token:'isolated-native-test-token'});const t=await p.getToken();window.nativeSecureOk=t.token==='isolated-native-test-token';await p.removeToken();await p.showSearch({query:{from:'Нефтекамск',to:'Уфа',date:'2030-05-10'},filter:'bus',wantedEnabled:true,ads:{enabled:false},items:[{type:'bus_service',id:'fixture',from:'Нефтекамск',to:'Уфа',departureAt:'2030-05-10T04:00:00Z',arrivalAt:'2030-05-10T06:00:00Z',departureTimeZone:'Asia/Yekaterinburg',destinationTimeZone:'Asia/Yekaterinburg',carrier:'Тестовый перевозчик',purchase:{url:'',cashier:''}}]});window.nativeSearchReady=true})()",
+                "(async()=>{const p=Capacitor.Plugins.PoPutiFeatures;await p.setToken({token:'isolated-native-test-token'});const t=await p.getToken();window.nativeSecureOk=t.token==='isolated-native-test-token';await p.removeToken();await p.showSearch({query:{from:'Нефтекамск',to:'Уфа',date:'2030-05-10'},filter:'bus',wantedEnabled:true,bonusGeo:{consent:null,city:''},ads:{enabled:false},items:[{type:'bus_service',id:'fixture',from:'Нефтекамск',to:'Уфа',departureAt:'2030-05-10T04:00:00Z',arrivalAt:'2030-05-10T06:00:00Z',departureTimeZone:'Asia/Yekaterinburg',destinationTimeZone:'Asia/Yekaterinburg',carrier:'Тестовый перевозчик',purchase:{url:'',cashier:''}}]});window.nativeSearchReady=true})()",
                 answer -> nativeDone.countDown()
             ));
             assertTrue(nativeDone.await(5, TimeUnit.SECONDS));
@@ -110,6 +111,8 @@ public class SharedUiSmokeTest {
                 String texts=allText(feed);
                 assertEquals(android.view.View.VISIBLE,feed.findViewWithTag("po-puti-native-wanted").getVisibility());
                 assertTrue(texts.contains("Ищу попутку"));assertTrue(texts.contains("Заявки пассажиров"));
+                assertEquals(android.view.View.VISIBLE,feed.findViewWithTag("po-puti-geo-actions").getVisibility());
+                assertTrue(texts.contains("Разрешить геолокацию"));assertTrue(texts.contains("Не сейчас"));
                 assertTrue(texts.contains("Информация о покупке билета отсутствует"));
                 assertTrue(texts.contains("Тестовый перевозчик"));
                 assertTrue("Mixed category must appear",texts.contains("Все"));
