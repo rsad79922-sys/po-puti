@@ -42,7 +42,17 @@ git -C "$APP" cat-file -e "$TARGET_SHA:www/index.html"
 CANDIDATE=$(mktemp -d /tmp/po-puti-candidate.XXXXXXXX)
 trap 'rm -rf "$CANDIDATE"' EXIT
 git -C "$APP" archive "$TARGET_SHA" | tar -x -C "$CANDIDATE"
-(cd "$CANDIDATE" && if [[ -f package-lock.json ]]; then (umask 022; npm ci --omit=dev --ignore-scripts); fi && node scripts/check.mjs && node scripts/test.mjs && node scripts/build.mjs)
+(
+  cd "$CANDIDATE"
+  # The isolated checks exercise build-time dependencies (for example plist).
+  # Install the full locked dependency set only for validation; never move it live.
+  if [[ -f package-lock.json ]]; then (umask 022; npm ci --include=dev --ignore-scripts); fi
+  node scripts/check.mjs
+  node scripts/test.mjs
+  node scripts/build.mjs
+  # Reinstall just the locked runtime dependencies before moving them to production.
+  if [[ -f package-lock.json ]]; then (umask 022; npm ci --omit=dev --ignore-scripts); fi
+)
 
 # A migrated database cannot be rolled back to positional INSERT statements.
 # Require a tested compatibility bridge BEFORE any migration reaches live data.
