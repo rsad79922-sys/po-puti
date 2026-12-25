@@ -1,12 +1,6 @@
 name: RuStore verified continuous release
 on:
-  workflow_run:
-    workflows: ['Deploy Po Puti (verified commit, backup, rollback)']
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
-  schedule:
-    - cron: '17,47 * * * *'
 permissions:
   contents: read
 concurrency:
