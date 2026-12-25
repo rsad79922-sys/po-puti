@@ -67,7 +67,7 @@ document.addEventListener('submit',event=>{
  event.preventDefault();
  enterMini(event.target.id.slice(5),Object.fromEntries(new FormData(event.target)));
 });
-const insideMax=miniLaunch?.provider==='max';
+const insideMax=(()=>{const launched=miniLaunch?.provider==='max';try{if(launched)sessionStorage.setItem('po-puti-max-launch','1');return launched||sessionStorage.getItem('po-puti-max-launch')==='1'}catch{return launched}})();
 const cookieSession = remoteMode && !SERVER_BASE;
 let accessToken = miniLaunch?'':(cookieSession?safeStorage.getItem(COOKIE_STORE):'') || safeStorage.getItem(TOKEN_STORE) || '';
 const isCookieToken = token => token.startsWith('cookie:');
@@ -244,6 +244,7 @@ async function refreshRemote({fresh=false}={}){
     )) && data.users.some(user=>user.id===data.currentUserId);
    if(!validState)throw new Error('Сервер вернул неполные или некорректные данные. Сохранены предыдущие данные.');
    db={...data,search:db.search||{from:'',to:'',date:''},searchSubmitted:db.searchSubmitted||false,draft:db.draft||null};
+   if(bonusState.owner===data.currentUserId&&bonusState.data&&data.bonusCampaign)bonusState.data.campaign=data.bonusCampaign;
    serverError='';
    lastStateSuccessAt=Date.now();
    adminData=null;
@@ -267,6 +268,7 @@ async function refreshRemote({fresh=false}={}){
  return stateRefreshInFlight;
 }
 function clearRemoteSession(preserveCookieMarker=false){
+ bonusState={owner:null,data:null,loading:false,error:''};bonusAdmin={data:null,loading:false,error:''};bonusSamples=new Set();
  if(typeof resetBotUi==='function')resetBotUi();
  emailOwner=null;emailOwnerPending=null;accountEmail='';mailFlow={purpose:'',challengeId:''};
  pendingPushPath=null;pendingRuStoreRecipient=null;
@@ -393,12 +395,15 @@ function render(){let hash='/search';try{hash=decodeURIComponent(location.hash.r
  else if(route==='reviews'){page=reviewsPage(hash.split('/')[2]);active='search'}
  else if(route==='chat'){page=chatPage(hash.split('/')[2],hash.split('/')[3]);active='trips'}
  else if(route==='admin'){page=adminPage();active='profile'}
+ else if(route==='bonuses'){page=bonusPage();active='profile'}
+ else if(route==='bonus-admin'){page=bonusAdminPage();active='profile'}
  else {page=searchPage();active='search'}
  if(typeof preserveAds==='function')preserveAds();
  $('#app').innerHTML=`<div class="shell">${header()}<div data-android-download-host></div>${!navigator.onLine?'<div class="warning" style="margin:0 20px 12px">Нет интернета.</div>':''}${serverError?`<div class="warning" style="margin:0 20px 12px">${safe(serverError)} <button data-action="retry-sync" class="small-link">Повторить</button></div>`:''}${page}${route==='search'?'<button class="floating-create" data-action="nav" data-route="/publish">'+fmtIcon('plus')+' Поездка</button>':''}${navBar(active)}</div>`;
  if(keepSearch&&$('#search-form')){$('#search-form').replaceWith(searchForm);if(selection){selection.node.focus({preventScroll:true});if(selection.start!==null)try{selection.node.setSelectionRange(selection.start,selection.end)}catch{}}}
  if(route==='publish'&&db.draft?.editingRideId){for(const id of ['pub-seats','pub-price','pub-car','pub-negotiable','pub-luggage','pub-comment','pub-photo']){const el=$('#'+id);if(el)el.disabled=true;}}
  if(typeof restoreAds==='function')restoreAds();
+ bonusAttach(route);
  syncUnreadBadge();
   if(typeof syncAndroidDownload==='function')syncAndroidDownload();
  if(typeof syncFeatures==='function')Promise.resolve().then(syncFeatures);
@@ -739,6 +744,105 @@ bindRuStorePush().catch(()=>{});
 window.addEventListener('hashchange',()=>{if(typeof rememberBotLink==='function')rememberBotLink();render();scrollTo({top:0})});
 window.addEventListener('online',()=>{loadEmailAuthConfig();render();toast('Соединение восстановлено');if(remoteMode&&accessToken)refreshRemote({fresh:true})});
 window.addEventListener('offline',()=>render());
+// Foreground-only location and rewards. Never change booking or confirmation flows.
+let bonusState={owner:null,data:null,loading:false,error:''},bonusAdmin={data:null,loading:false,error:''},bonusSamples=new Set(),bonusBusy=false;
+const bonusStatus={pending:'Ожидает проверки',approved:'Доступно к выплате',paid:'Выплачено',rejected:'Отклонено'};
+function bonusCurrent(){return bonusState.owner===me()?.id?bonusState.data:null}
+function bonusRefresh(){
+ const owner=me()?.id;if(!remoteMode||!owner||me()?.role==='admin'||insideTelegramMiniApp)return;
+ if(bonusState.owner!==owner){bonusState={owner,data:null,loading:false,error:''};bonusSamples=new Set()}
+ if(bonusState.loading||bonusState.data)return;
+ const token=accessToken,state=bonusState;state.loading=true;
+ api('/bonus').then(data=>{if(token!==accessToken||state!==bonusState)return;state.data=data;state.error='';document.querySelector('[data-bonus-panel]')?.remove();if(location.hash==='#/bonuses')render();else bonusAttach(location.hash.split('/')[1]||'search');}).catch(e=>{if(token===accessToken)state.error=e.message}).finally(()=>state.loading=false);
+}
+function bonusReload(){bonusState.data=null;bonusRefresh()}
+function bonusMoney(n){return Number(n||0).toLocaleString('ru-RU')+' ₽'}
+function bonusTerms(c){return c?.active?`<p>${safe(c.driverText)} <b>${bonusMoney(c.driver)}</b> · ${safe(c.passengerText)} <b>${bonusMoney(c.passenger)}</b></p><p class="tiny muted">Маршруты: ${c.routes.map(r=>safe(r.join(' ↔ '))).join(', ')}. Лимит водителю ${bonusMoney(c.driverCap)}. Выплаты после проверки администратора, до исчерпания бюджета.</p>`:''}
+function bonusPhoneButton(){return insideMax&&(!bonusCurrent()?.verified)?'<button class="btn btn-primary" data-bonus-action="verify">Подтвердить номер через MAX</button>':''}
+function bonusPage(){
+ const state=bonusCurrent();if(!me()||me().role==='admin'||insideTelegramMiniApp)return '<main class="page"><h1>Мои бонусы</h1><p>Раздел доступен участникам акции.</p></main>';
+ if(!state)return '<main class="page"><h1>Мои бонусы</h1><p>Загружаем данные…</p><button class="btn btn-ghost" data-bonus-action="refresh">Обновить</button></main>';
+ const sums=Object.fromEntries(Object.keys(bonusStatus).map(k=>[k,state.totals?.[k]||0]));
+ return `<main class="page"><h1>Мои бонусы</h1><section class="section-card"><p>${state.campaign.active?'Акция действует':'Сейчас акция выключена.'}</p>${bonusTerms(state.campaign)}<p>${state.verified?'Номер подтверждён.':'Для участия нужен подтверждённый номер. Войдите в MAX и привяжите свой существующий аккаунт; новый аккаунт создавать не нужно.'}</p>${bonusPhoneButton()}</section><section class="section-card"><h2>Баланс</h2>${Object.keys(bonusStatus).map(k=>`<p>${bonusStatus[k]}: <b>${bonusMoney(sums[k])}</b></p>`).join('')}</section><section class="section-card"><h2>История начислений</h2>${state.items.map(x=>`<p><b>${bonusMoney(x.amount)}</b> · ${x.kind==='driver'?'Водитель':'Пассажир'} · ${bonusStatus[x.status]}<br><small>${safe(x.reason)}</small> <a href="#/ride/${safe(x.rideId)}">Поездка</a></p>`).join('')||'<p>Начислений пока нет.</p>'}</section></main>`;
+}
+function bonusAttach(route){
+ if(!remoteMode||!me())return;
+ const main=document.querySelector('#app main.page');if(!main)return;
+ if(me().role==='admin'){if(route==='admin'&&!main.querySelector('[data-bonus-admin-link]')){const a=document.createElement('a');a.className='btn btn-ghost';a.href='#/bonus-admin';a.setAttribute('data-bonus-admin-link','');a.textContent='Бонусная программа';main.prepend(a)}return}
+ if(insideTelegramMiniApp)return;
+ const state=bonusCurrent();if(!state){bonusRefresh();return}
+ if(route==='bonuses'){if(!main.querySelector('[data-bonus-action="refresh"]')&&main.textContent.includes('Загружаем данные'))render();return}
+ if(!['search','profile','ride','trips'].includes(route)||main.querySelector('[data-bonus-panel]'))return;
+ const panel=document.createElement('section');panel.className='section-card';panel.setAttribute('data-bonus-panel','');
+ if(route==='search'||route==='profile'){
+   panel.innerHTML=`<h3>Геолокация</h3><p class="subtle">${state.geo.city?'Город: '+safe(state.geo.city):'Определите город для поиска ближайших поездок. Геолокация добровольна. При участии в бонусной акции точки около отправления и прибытия используются только в открытом приложении.'}</p>${state.geo.consent===true?'<button class="btn btn-ghost" data-bonus-action="locate">Обновить город</button> <button class="small-link" data-bonus-action="decline">Отключить</button>':'<button class="btn btn-ghost" data-bonus-action="locate">Разрешить геолокацию</button> '+(state.geo.consent===null?'<button class="small-link" data-bonus-action="decline">Не сейчас</button>':'')}`;
+   if(state.campaign.active&&(insideMax||nativePlatform()||state.verified)||route==='profile')panel.innerHTML+=`<div>${bonusTerms(state.campaign)}<a class="small-link" href="#/bonuses">Мои бонусы</a> ${bonusPhoneButton()}</div>`;
+   if(route==='search'&&state.geo.city){const nearby=db.rides.filter(r=>!r.cancelled&&r.phase==='scheduled'&&r.from.toLocaleLowerCase('ru')===state.geo.city.toLocaleLowerCase('ru')&&r.driverId!==me()?.id&&seatsLeft(r)>0).slice(0,5);if(nearby.length)panel.innerHTML+=`<h3>Ближайшие поездки из города</h3>${nearby.map(r=>`<p><a href="#/ride/${safe(r.id)}">${safe(r.from)} → ${safe(r.to)} · ${safe(dateLabel(r.date))} ${safe(r.time)}</a></p>`).join('')}`; }
+   if(route==='search'&&state.geo.city&&!db.search?.from&&!db.searchSubmitted){const input=document.querySelector('#search-form [name="from"]');if(input&&!input.value){db.search.from=state.geo.city;input.value=state.geo.city}}
+ }else if(state.campaign.active&&state.verified&&state.geo.consent===true){
+   const id=route==='ride'?location.hash.split('/')[2]:null;
+   if(id)bonusEvidence(id);
+   return;
+ }else return;
+ // No popup or extra confirmation blocking sign-up or existing actions.
+ const head=main.querySelector('.page-head');if(head)head.after(panel);else main.prepend(panel);
+}
+async function bonusPosition(){
+ if(document.visibilityState!=='visible')throw Error('Откройте приложение для геолокации.');
+ const plugin=window.Capacitor?.Plugins?.Geolocation;
+ if(nativePlatform()&&plugin?.getCurrentPosition){
+   const perms=await plugin.checkPermissions();
+   if(perms.location!=='granted'&&perms.coarseLocation!=='granted'){const p=await plugin.requestPermissions();if(p.location!=='granted'&&p.coarseLocation!=='granted')throw Error('Геолокация не разрешена')}
+   return (await plugin.getCurrentPosition({enableHighAccuracy:false,timeout:10000,maximumAge:0})).coords;
+ }
+ if(!navigator.geolocation)throw Error('Геолокация здесь недоступна.');
+ return new Promise((resolve,reject)=>navigator.geolocation.getCurrentPosition(p=>resolve(p.coords),()=>reject(Error('Геолокация недоступна или не разрешена. Поиск работает вручную.')),{enableHighAccuracy:false,timeout:10000,maximumAge:0}));
+}
+async function bonusEvidence(rideId){
+ const state=bonusCurrent(),ride=db.rides.find(r=>r.id===rideId),token=accessToken;
+ if(!state?.campaign.active||!state.verified||!state.geo.consent||!ride||document.visibilityState!=='visible'||!(ride.driverId===me()?.id||db.requests.some(r=>r.rideId===ride.id&&r.userId===me()?.id&&r.status==='accepted')))return;
+ const now=Date.now(),dep=Date.parse(ride.departureAt),arrival=Date.parse(ride.estimatedArrivalAt);
+ const phase=Math.abs(now-dep)<=3600000?'departure':Math.abs(now-arrival)<=7200000?'arrival':'';
+ const key=rideId+':'+phase;if(!phase||bonusSamples.has(key))return;
+ // Never trigger an unexpected OS permission prompt while opening a ride.
+ let granted=false;try{const p=window.Capacitor?.Plugins?.Geolocation;if(nativePlatform()&&p){const v=await p.checkPermissions();granted=v.location==='granted'||v.coarseLocation==='granted'}else if(navigator.permissions)granted=(await navigator.permissions.query({name:'geolocation'})).state==='granted'}catch{}
+ if(!granted||token!==accessToken)return;
+ bonusSamples.add(key);
+ try{const c=await bonusPosition();if(token===accessToken&&document.visibilityState==='visible')await api('/bonus/location','POST',{consent:true,rideId,latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy});}catch{bonusSamples.delete(key)}
+}
+async function bonusBridge(){
+ if(window.WebApp?.requestContact)return window.WebApp;
+ if(!insideMax)throw Error('Откройте приложение внутри MAX.');
+ await new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://st.max.ru/js/max-web-app.js';script.onload=resolve;script.onerror=()=>reject(Error('MAX Bridge недоступен.'));document.head.appendChild(script)});
+ if(!window.WebApp?.requestContact)throw Error('Обновите MAX: запрос контакта не поддерживается.');
+ return window.WebApp;
+}
+function bonusAdminPage(){
+ if(me()?.role!=='admin')return '<main class="page"><h1>Нет доступа</h1></main>';
+ if(!bonusAdmin.data&&!bonusAdmin.loading&&!bonusAdmin.error){bonusAdmin.loading=true;const token=accessToken;api('/admin/bonus').then(data=>{if(token===accessToken)bonusAdmin.data=data}).catch(e=>{if(token===accessToken)bonusAdmin.error=e.message}).finally(()=>{bonusAdmin.loading=false;if(token===accessToken&&location.hash==='#/bonus-admin')render()})}
+ const d=bonusAdmin.data;if(!d)return `<main class="page"><h1>Бонусная программа</h1><p>${safe(bonusAdmin.error||'Загружаем…')}</p><button data-bonus-action="admin-refresh" class="btn btn-ghost">Обновить</button></main>`;
+ const c=d.campaign;
+ const timestamp=t=>t?new Date(t).toISOString().slice(0,16):'';
+ return `<main class="page"><a href="#/admin">Назад</a><h1>Бонусная программа</h1><section class="section-card"><p>Зарезервировано: ${bonusMoney(d.totals.reserved)} · выплачено: ${bonusMoney(d.totals.paid)} · остаток: ${bonusMoney(d.totals.remaining)}</p><form id="bonus-config-form" class="stack"><label class="checkbox-line"><input type="checkbox" name="enabled" ${c.enabled?'checked':''}> Акция включена</label>${[['driver','Бонус водителю'],['passenger','Бонус пассажиру'],['driver_cap','Лимит водителя'],['user_cap','Лимит пользователя'],['budget','Общий бюджет']].map(([key,title])=>`<label class="field">${title}, ₽<input type="number" min="0" max="10000000" required name="${key}" value="${c[key]}"></label>`).join('')}<label class="field">Начало (UTC)<input type="datetime-local" name="start_at" value="${timestamp(c.start_at)}"></label><label class="field">Окончание (UTC)<input type="datetime-local" name="end_at" value="${timestamp(c.end_at)}"></label><label class="field">Маршруты (по одному на строку, через |)<textarea name="routes" required>${safe(c.routes.map(r=>r.join(' | ')).join('\n'))}</textarea></label><label class="field">Реклама водителю<input name="driver_text" maxlength="300" required value="${safe(c.driver_text)}"></label><label class="field">Реклама пассажиру<input name="passenger_text" maxlength="300" required value="${safe(c.passenger_text)}"></label><label class="field">Основание<input name="reason" required maxlength="500"></label><button class="btn btn-primary">Сохранить</button></form></section><section class="section-card"><h2>Участники (${d.participantCount})</h2><details><summary>Последние подтверждения номера</summary>${d.participants.map(p=>`<p class="tiny">${safe(p.user_id)} · ${new Date(p.verified_at).toLocaleString('ru-RU')}</p>`).join('')||'Пока нет участников'}</details></section><h2>Начисления</h2>${d.items.map(a=>`<section class="section-card"><p><b>${bonusMoney(a.amount)}</b> · ${bonusStatus[a.status]} · ${a.kind==='driver'?'Водитель':'Пассажир'}</p><p class="tiny">Пользователь: ${safe(a.userId)} · пассажир: ${safe(a.passengerId)} · <a href="#/ride/${safe(a.rideId)}">Поездка</a></p><p>${safe(a.reason)}</p><details><summary>Данные геолокации</summary>${a.evidence.map(e=>`<p>${safe(e.user_id)} · ${e.phase==='departure'?'Отправление':'Прибытие'} · ${new Date(e.received_at).toLocaleString('ru-RU')} · ${Math.round(e.city_distance/1000)} км от города · точность ${e.accuracy} м</p>`).join('')||'Данных нет'}</details>${['pending','approved'].includes(a.status)?`<form class="stack" data-bonus-decision="${safe(a.id)}"><label class="field">Решение<select name="action"><option value="${a.status==='pending'?'approve':'paid'}">${a.status==='pending'?'Одобрить':'Отметить выполненную выплату'}</option><option value="reject">Отклонить</option></select></label><label class="field">Основание / номер фактической выплаты<input name="reason" required maxlength="500"></label><button class="btn btn-ghost">Сохранить решение</button></form>`:''}</section>`).join('')||'<p>Начислений пока нет.</p>'}</main>`;
+}
+document.addEventListener('click',async e=>{
+ const el=e.target.closest('[data-bonus-action]');if(!el||bonusBusy)return;e.preventDefault();
+ const token=accessToken;bonusBusy=true;el.disabled=true;
+ try{
+  const action=el.dataset.bonusAction;
+  if(action==='refresh'){bonusReload();return}if(action==='admin-refresh'){bonusAdmin={data:null,loading:false,error:''};render();return}
+  if(action==='locate'){const c=await bonusPosition();if(token!==accessToken)return;const d=await api('/bonus/location','POST',{consent:true,latitude:c.latitude,longitude:c.longitude,accuracy:c.accuracy});toast(d.city?'Определён город: '+d.city:'Город не найден. Укажите его вручную.')}
+  if(action==='decline'){const city=bonusCurrent()?.geo.city;await api('/bonus/location','POST',{consent:false});if(city&&db.search?.from===city&&!db.searchSubmitted)db.search.from='';toast('Геолокация отключена.')}
+  if(action==='verify'){const bridge=await bonusBridge(),contact=await bridge.requestContact();if(token!==accessToken)return;await api('/bonus/phone','POST',{consent:true,phone:contact.phone,authDate:String(contact.authDate||''),hash:contact.hash});toast('Номер подтверждён.')}
+  if(token===accessToken){bonusReload();render()}
+ }catch(err){toast(err.message||'Не удалось выполнить запрос.')}finally{bonusBusy=false;el.disabled=false}
+});
+document.addEventListener('submit',async e=>{
+ const form=e.target;if(form.id!=='bonus-config-form'&&!form.dataset.bonusDecision)return;e.preventDefault();if(bonusBusy||me()?.role!=='admin')return;
+ bonusBusy=true;const token=accessToken;
+ try{const data=Object.fromEntries(new FormData(form));if(form.id==='bonus-config-form'){for(const k of ['driver','passenger','driver_cap','user_cap','budget'])data[k]=Number(data[k]);for(const k of ['start_at','end_at'])data[k]=data[k]?Date.parse(data[k]+'Z'):0;data.enabled=form.elements.enabled.checked;data.routes=data.routes.split('\n').filter(x=>x.trim()).map(x=>x.split('|').map(v=>v.trim()));await api('/admin/bonus','POST',data)}else await api('/admin/bonus/'+encodeURIComponent(form.dataset.bonusDecision),'POST',data);if(token===accessToken){bonusAdmin={data:null,loading:false,error:''};render();toast('Сохранено.')}}catch(err){toast(err.message)}finally{bonusBusy=false}
+});
+
 setInterval(()=>{if(remoteMode&&accessToken&&navigator.onLine&&document.visibilityState==='visible'&&!imageProcessing&&!publishing&&!document.querySelector('.overlay')&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName))refreshRemote()},45000);
 window.addEventListener('focus',()=>{if(remoteMode&&accessToken&&navigator.onLine&&!imageProcessing&&!publishing&&!['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)&&Date.now()-lastStateSuccessAt>15000)refreshRemote()});
 window.addEventListener('storage',event=>{if(cookieSession&&event.key===COOKIE_STORE){if(event.newValue===accessToken)return;clearRemoteSession(true);if(event.newValue){accessToken=event.newValue;safeStorage.setItem(COOKIE_STORE,accessToken);refreshRemote()}else navigate('/login');return;}if(!remoteMode&&event.key===STORE){try{db=JSON.parse(event.newValue)||seed();render()}catch{}}});
