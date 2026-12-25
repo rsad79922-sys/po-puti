@@ -584,9 +584,10 @@ function routeResultMarkup(d){
 }
 function refreshRoutePlanner(){const el=$('#route-estimate');if(el)el.innerHTML=routeResultMarkup(publishDraft())}
 function routeQueries(d){
- const coordinate=/^-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?$/;
- const endpoint=(city,address,side)=>({side,query:address?(coordinate.test(address)?address:city+', '+address):city,cityOnly:!address});
- return [endpoint(d.from,d.pickup,'from'),...String(d.routeWaypoints||'').split('\n').map(s=>s.trim()).filter(Boolean).map(query=>({query,side:'via',cityOnly:false})),endpoint(d.to,d.dropoff,'to')];
+ // Pickup and dropoff are passenger-facing instructions, not mandatory geocoding points.
+ // Estimate the intercity road route from city center to city center.
+ const endpoint=(city,side)=>({side,query:city,cityOnly:true});
+ return [endpoint(d.from,'from'),...String(d.routeWaypoints||'').split('\n').map(s=>s.trim()).filter(Boolean).map(query=>({query,side:'via',cityOnly:false})),endpoint(d.to,'to')];
 }
 function routeDraftKey(d){return JSON.stringify([d.from,d.to,d.pickup,d.dropoff,d.date,d.time,d.routeWaypoints])}
 function invalidateRoute(){routeEpoch++;routeBusy=false;const d=publishDraft();delete d.routeQuoteId;delete d.routeResult;delete d.routePoints;delete d.routeChoices;d.routeError='';db.draft=d;save();refreshRoutePlanner()}

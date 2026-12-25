@@ -22,16 +22,18 @@ try{
   assert.match(await summary.innerText(),/км по дороге · примерно 1 ч 40 мин/);
   assert.equal(await page.locator('#route-point-choice').count(),0);
   assert.equal(geocoded.length,geocodeStart,'known cities need no address search');
+  await page.locator('#pub-pickup').fill('Вокзал');
   await page.locator('#pub-dropoff').fill('Ленина 10');
-  await summary.getByText(/Уточните точку прибытия: Нефтекамск, Ленина 10/).waitFor();
-  assert(!(await summary.innerText()).includes('км по дороге'),'no stale route while choice is pending');
-  await page.locator('#route-point-choice').selectOption({value:'0'});
-  await summary.getByText(/км по дороге/).waitFor();
+  await summary.getByText('Ориентир от центра до центра.').waitFor();
+  assert.equal(await page.locator('#route-point-choice').count(),0,'passenger instructions must not trigger address selection');
+  assert.equal(geocoded.length,geocodeStart,'pickup and dropoff are not geocoded');
   assert.equal(await page.locator('#pub-date').inputValue(),testDate);
   assert.equal(await page.locator('#pub-price').inputValue(),'600');
   assert.equal(await page.locator('#pub-from').inputValue(),'Ижевск');
   assert.equal(await page.locator('#pub-dropoff').inputValue(),'Ленина 10');
-  assert.equal(await page.evaluate(()=>db.draft.routePoints.at(-1).lon),54.246);
+  assert.equal(await page.evaluate(()=>db.draft.routePoints.at(-1).lon),54.247751);
+  assert.equal(await page.locator('#pub-pickup').inputValue(),'Вокзал');
+  await page.locator('#pub-pickup').fill('');
   await page.locator('#pub-dropoff').fill('');
   await page.goto(app.base+'/#/publish');await page.locator('#pub-from').fill('Москва');await page.locator('#pub-to').fill('Екатеринбург');const date=new Date(Date.now()+3*86400000).toISOString().slice(0,10);await page.locator('#pub-date').fill(date);await page.locator('#pub-time').fill('23:00');await page.locator('#pub-car').fill('Lada');await page.locator('#pub-price').fill('500');
   await page.waitForFunction(()=>!!db.draft?.routeQuoteId);assert.equal(await page.locator('[name=estimatedDurationMinutes]').count(),0);assert.equal(await page.locator('[name=departureTimeZone]').count(),0);assert.equal(await page.locator('[name=routeWaypoints]').count(),0);
@@ -39,9 +41,9 @@ try{
   const id=page.url().split('/').at(-1);if(!db)db=new DatabaseSync(app.dir+'/po-puti.sqlite');const stored=db.prepare('SELECT * FROM rides WHERE id=?').get(id);assert.equal(stored.estimated_duration_minutes,100);assert.equal(stored.eta_source,'osrm');
   // Re-edit uses the same automatic planner and keeps unrelated ride metadata immutable.
   await page.locator('[data-v4-action=edit-route]').click();await page.locator('#pub-time').fill('22:00');await page.waitForFunction(()=>!!db.draft?.routeQuoteId);assert(await page.locator('#pub-car').isDisabled());await page.locator('#publish-form [type=submit]').click();await page.locator('[data-action=publish-confirm]').click();await page.waitForURL('**/#/ride/'+id);assert.equal(db.prepare('SELECT time FROM rides WHERE id=?').get(id).time,'22:00');assert.equal(db.prepare('SELECT COUNT(*) n FROM ride_eta_history WHERE ride_id=?').get(id).n,2);
-  // Unknown exact pickup must not silently become a route from the city centre.
-  await page.goto(app.base+'/#/publish');await page.locator('#pub-from').fill('Москва');await page.locator('#pub-to').fill('Тверь');await page.locator('#pub-date').fill(date);await page.locator('#pub-time').fill('12:00');await page.locator('#pub-car').fill('Lada');await page.locator('#pub-price').fill('200');await page.locator('#pub-pickup').fill('Переулок без геокодера 123');await page.locator('#route-estimate').getByText(/Не удалось рассчитать/).waitFor();assert.equal(await page.locator('[name=estimatedDurationMinutes]').count(),0);assert(!(await page.locator('#route-estimate').innerText()).includes('1789.5'));
+  // An unrecognized passenger meeting note must not prevent an explicitly approximate city-centre route.
+  await page.goto(app.base+'/#/publish');await page.locator('#pub-from').fill('Москва');await page.locator('#pub-to').fill('Тверь');await page.locator('#pub-date').fill(date);await page.locator('#pub-time').fill('12:00');await page.locator('#pub-car').fill('Lada');await page.locator('#pub-price').fill('200');await page.locator('#pub-pickup').fill('Переулок без геокодера 123');await page.locator('#route-estimate').getByText('Ориентир от центра до центра.').waitFor();assert.equal(await page.locator('#route-point-choice').count(),0);assert.equal(await page.locator('[name=estimatedDurationMinutes]').count(),0);await page.locator('#pub-dropoff').fill('Автовокзал');await page.locator('#pub-to').fill('Уфа');await page.locator('#route-estimate').getByText('Ориентир от центра до центра.').waitFor();assert.equal(await page.locator('#route-point-choice').count(),0);await page.locator('#publish-form [type=submit]').click();await page.getByText(/Автовокзал/).waitFor();await page.locator('[data-action=publish-confirm]').click();await page.waitForURL('**/#/ride/*');assert.equal(publication.pickup,'Переулок без геокодера 123');assert.equal(publication.dropoff,'Автовокзал');assert.equal(publication.routePoints.at(-1).lon,55.9721);const noteRide=db.prepare('SELECT * FROM rides WHERE id=?').get(page.url().split('/').at(-1));assert.equal(noteRide.dropoff,'Автовокзал');assert.equal(noteRide.pickup,'Переулок без геокодера 123');
   await context.close();
  }
- assert.deepEqual(errors,[]);console.log('PASS ('+engine+'): PWA and Android bridge auto-road planning, no technical route controls, server IANA timing despite device timezone, exact statuses, route edit/history and honest unknown-address fallback');
+ assert.deepEqual(errors,[]);console.log('PASS ('+engine+'): PWA and Android bridge auto-road planning, no technical route controls, server IANA timing despite device timezone, exact statuses, route edit/history and city-center routing with preserved meeting notes');
 }finally{db?.close();await browser?.close();await app.stop();router.close();await once(router,'close')}
