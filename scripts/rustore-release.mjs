@@ -35,14 +35,35 @@ export async function planRelease({api=new RuStoreApi(),state=null,sha=process.e
   const detail=await api.detail(state.versionId);
   if(!String(detail.moderInfo||'').startsWith(marker(state.sourceSha)))throw Error('Tracked version is not owned by this release automation');
  }
+ // Explicit single-use replacement of the known obsolete, unsubmitted owned draft.
+ if(process.env.RUSTORE_REPLACE_DRAFT==='1'&&state?.sourceSha==='e3bdbd415961e87fba115d5b2904615195d62398'&&sha==='264a79d5ed8c581cdf4029782b5e09b2fcd3e891'&&String(state.versionId)==='2065052980'&&state.versionCode===12&&state.tested===true&&state.phase==='uploaded'&&decision.status==='DRAFT'&&plan.active.versionCode===1&&String(plan.active.versionId)==='2065012870'&&!plan.versions.some(v=>pending.has(v.status)&&String(v.versionId)!==String(state.versionId))){
+  return {...plan,action:'build',sourceSha:sha,versionCode:plan.nextVersionCode,versionName:'1.4.'+plan.nextVersionCode,superseded:{versionId:state.versionId,versionCode:state.versionCode,sourceSha:state.sourceSha,apkSHA256:state.apkSHA256}};
+ }
  return {...plan,...decision};
 }
 export async function submitRelease({api=new RuStoreApi(),plan,previous,candidate,apk,save}={}){
  if(plan.action!=='build')throw Error('There is no approved build plan');
  compatible(previous,candidate,plan);
- const fresh=releasePlan(await api.versions());
- if(fresh.nextVersionCode!==plan.versionCode||fresh.active.versionId!==plan.active.versionId||fresh.versions.some(v=>pending.has(v.status)))throw Error('RuStore changed while tests were running; refusing stale release');
- const payload={publishType:'INSTANTLY',partialValue:100,whatsNew:'Обновлены вход по электронной почте, подтверждение адреса, восстановление пароля и поиск поездок. Синхронизированы функции веб-приложения и Android.',moderInfo:marker(plan.sourceSha)+' Проверены email, вход, поиск и обновление с сохранением данных.'};
+ let fresh=releasePlan(await api.versions());
+ if(plan.superseded){
+  const old=plan.superseded;
+  if(process.env.RUSTORE_REPLACE_DRAFT!=='1'||String(old.versionId)!=='2065052980'||old.versionCode!==12||old.sourceSha!=='e3bdbd415961e87fba115d5b2904615195d62398'||plan.sourceSha!=='264a79d5ed8c581cdf4029782b5e09b2fcd3e891'||String(fresh.active.versionId)!==String(plan.active.versionId)||fresh.nextVersionCode!==plan.versionCode||!fresh.versions.some(v=>String(v.versionId)===String(old.versionId)&&v.status==='DRAFT'&&v.versionCode===old.versionCode)||fresh.versions.some(v=>pending.has(v.status)&&String(v.versionId)!==String(old.versionId)))throw Error('Old draft or active release changed; refusing replacement');
+  if(!String((await api.detail(old.versionId)).moderInfo||'').startsWith(marker(old.sourceSha)))throw Error('Old draft ownership marker mismatch');
+  // Candidate has already passed exact-byte signed upgrade tests. The old draft
+  // is unpublished and its signed APK and checkpoint are preserved on the VPS.
+  await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${old.versionId}`,{method:'DELETE'});
+  fresh=releasePlan(await api.versions());
+  if(fresh.nextVersionCode>plan.versionCode||String(fresh.active.versionId)!==String(plan.active.versionId)||fresh.versions.some(v=>pending.has(v.status)))throw Error('Store changed after removing obsolete unpublished draft; no new upload');
+ }else if(fresh.nextVersionCode!==plan.versionCode||fresh.active.versionId!==plan.active.versionId||fresh.versions.some(v=>pending.has(v.status)))throw Error('RuStore changed while tests were running; refusing stale release');
+ const payload={publishType:'INSTANTLY',partialValue:100,whatsNew:'Обновлены регистрация по почте, восстановление пароля, расчёт маршрутов по городам, ссылки поездок, приглашения друзей, геолокация и интерфейс бонусов. Бонусная акция активируется отдельно.',moderInfo:marker(plan.sourceSha)+' Проверены email, вход, поиск и обновление с сохранением данных.'};
+ if(process.env.RUSTORE_REPLACE_DRAFT==='1'){
+  const detail=await api.detail(fresh.active.versionId);
+  const old=Array.isArray(detail.privacyDataTypes)?detail.privacyDataTypes:[];
+  if(old.some(v=>typeof v!=='string'))throw Error('Existing privacy declarations require manual review');
+  payload.privacyDataTypes=[...new Set([...old,'location'])];
+  payload.privacyExplanation=[String(detail.privacyExplanation||'').trim(),'Геолокация запрашивается только с разрешения пользователя для определения города и поиска ближайших поездок. Отказ не блокирует регистрацию и поиск. Фоновая геолокация не используется.'].filter(Boolean).join(' ');
+  if(payload.privacyExplanation.length>4000)throw Error('Privacy declaration too long');
+ }
  // Omitted listing/privacy/contact fields inherit the current published version.
  const id=await api.request(`/public/v1/application/${STORE_PACKAGE}/version`,{method:'POST',body:payload});
  if(!/^\d+$/.test(String(id)))throw Error('Created draft has no valid identifier; inspect Console before retrying');
@@ -51,7 +72,12 @@ export async function submitRelease({api=new RuStoreApi(),plan,previous,candidat
  const form=new FormData();form.set('file',new File([await readFile(apk)],'po-puti-release.apk',{type:'application/vnd.android.package-archive'}));
  await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${id}/apk?isMainApk=true&servicesType=Unknown`,{method:'POST',body:form});
  state.phase='uploaded';await save(state);
- await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${id}/commit?priorityUpdate=0`,{method:'POST'});
+ try{
+  await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${id}/commit?priorityUpdate=0`,{method:'POST'});
+ }catch(error){
+  if(/HTTP 429\b/.test(error.message)){state.deferredReason='PROVIDER_MODERATION_LIMIT';state.lastQuotaCheck=new Date().toISOString();await save(state);}
+  throw error;
+ }
  state.phase='submitted';state.status='AUTO_CHECK';await save(state);return state;
 }
 const directory='out/rustore',statePath=resolve(directory,'state.json');
