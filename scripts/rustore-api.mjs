@@ -54,10 +54,10 @@ export class RuStoreApi {
 }
 export function releasePlan(versions,{minimumCode=11,sourceSha}={}){
  if(!Array.isArray(versions)||!versions.length)throw Error('Published RuStore application has no versions');
- const records=versions.map(v=>{
+ const records=versions.filter(v=>v.versionStatus!=='DELETED_DRAFT'||(Number.isSafeInteger(Number(v.versionCode))&&Number(v.versionCode)>0)).map(v=>{
   const code=Number(v.versionCode);
   if(!Number.isSafeInteger(code)||code<1||code>=2100000000||!/^\d+$/.test(String(v.versionId)))throw Error('RuStore version identity is invalid');
-  if(!['ACTIVE','PARTIAL_ACTIVE','READY_FOR_PUBLICATION','PREVIOUS_ACTIVE','ARCHIVED','REJECTED_BY_MODERATOR','TAKEN_FOR_MODERATION','MODERATION','AUTO_CHECK','AUTO_CHECK_FAILED','DRAFT'].includes(v.versionStatus))throw Error('Unknown RuStore status; release requires review');
+  if(!['ACTIVE','PARTIAL_ACTIVE','READY_FOR_PUBLICATION','PREVIOUS_ACTIVE','ARCHIVED','REJECTED_BY_MODERATOR','TAKEN_FOR_MODERATION','MODERATION','AUTO_CHECK','AUTO_CHECK_FAILED','DRAFT','DELETED_DRAFT'].includes(v.versionStatus))throw Error('Unknown RuStore status; release requires review');
   return {versionId:v.versionId,versionCode:code,versionName:String(v.versionName||''),status:String(v.versionStatus||''),publishType:String(v.publishType||'')};
  });
  const active=records.filter(v=>['ACTIVE','PARTIAL_ACTIVE'].includes(v.status)).sort((a,b)=>b.versionCode-a.versionCode)[0];
