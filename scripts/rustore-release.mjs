@@ -31,6 +31,10 @@ export function verifiedEvidence(report,candidate,sha){
 export async function planRelease({api=new RuStoreApi(),state=null,sha=process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA}={}){
  const plan=releasePlan(await api.versions());
  const decision=decide(plan,state,sha);
+ if(process.env.RUSTORE_REPLACE_DRAFT==='1'){
+  const detail=await api.detail(plan.active.versionId);
+  if(String(plan.active.versionId)!=='2065012870'||plan.active.versionCode!==1||!Array.isArray(detail.packages)||detail.packages.length!==1||detail.packages[0].apkUid!=='2026/12/8/bb/7aca0f0f-5fe6-47cf-9d0c-c2c4490e22ba.zip'||Number(detail.packages[0].size)!==9786002)throw Error('Published APK container differs from previously verified active-store proof');
+ }
  if(state){
   const detail=await api.detail(state.versionId);
   if(!String(detail.moderInfo||'').startsWith(marker(state.sourceSha)))throw Error('Tracked version is not owned by this release automation');
