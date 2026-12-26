@@ -67,3 +67,31 @@ try{
 }finally{await rm(dir,{recursive:true,force:true})}
 assert.equal(distribution().package,'ru.poputi.app');assert.equal(distribution('rustore').package,STORE_PACKAGE);assert.equal(distribution('rustore').namespace,'ru.poputi.app');assert.throws(()=>distribution('other'));
 console.log('PASS: Console auth interoperability, token refresh, redaction, official hosts, version allocation, duplicate prevention, signing guards, inherited listing, upload/commit order and durable failure checkpoints');
+
+const oldSha='e3bdbd415961e87fba115d5b2904615195d62398',latestSha='264a79d5ed8c581cdf4029782b5e09b2fcd3e891';
+const oldDraft={schema:1,package:STORE_PACKAGE,sourceSha:oldSha,versionCode:12,versionId:2065052980,phase:'uploaded',tested:true,apkSHA256:'e'.repeat(64)};
+const active=version(1,'ACTIVE',2065012870);
+const existing=version(12,'DRAFT',2065052980);
+const proof={packages:[{apkUid:'2026/12/8/bb/7aca0f0f-5fe6-47cf-9d0c-c2c4490e22ba.zip',size:9786002}],privacyDataTypes:['contacts'],privacyExplanation:'Original declaration'};
+const exact={versions:async()=>[active,existing],detail:async id=>String(id)===String(active.versionId)?proof:{moderInfo:marker(oldSha)}};
+process.env.RUSTORE_REPLACE_DRAFT='1';
+try{
+ const replacement=await planRelease({api:exact,state:oldDraft,sha:latestSha});
+ assert.equal(replacement.action,'build');assert.equal(replacement.versionCode,13);
+ assert.equal(replacement.superseded.versionId,oldDraft.versionId);
+ assert.equal((await planRelease({api:{...exact,versions:async()=>[active,existing,version(14,'MODERATION')]},state:oldDraft,sha:latestSha})).action,'wait');
+ await assert.rejects(planRelease({api:{...exact,detail:async id=>String(id)===String(active.versionId)?proof:{moderInfo:'wrong draft'}},state:oldDraft,sha:latestSha}));
+ const stage=await mkdtemp(tmpdir()+'/rustore-supersede-test-');
+ try{
+  const verifiedCandidate={...previous,versionCode:13,versionName:'1.4.13',apkSHA256:'d'.repeat(64)};
+  const apk=stage+'/fixture.apk';await writeFile(apk,'synthetic verified candidate fixture');
+  let removed=false,calls=[];
+  const mock={...exact,versions:async()=>removed?[active]:[active,existing],request:async(path,options)=>{calls.push({path,options});if(options.method==='DELETE'){assert(path.endsWith('/2065052980'));removed=true;}if(path.endsWith('/version'))return 12345;return null}};
+  const result=await submitRelease({api:mock,plan:replacement,previous,candidate:verifiedCandidate,apk,save:async()=>{}});
+  assert.equal(result.phase,'submitted');assert.equal(calls[0].options.method,'DELETE');
+  assert.deepEqual(calls[1].options.body.privacyDataTypes,['contacts','location']);
+  assert.equal(calls[1].options.body.publishType,'INSTANTLY');
+  let count=0;await assert.rejects(submitRelease({api:{...mock,versions:async()=>[active,existing,version(14,'DRAFT')],request:async()=>count++},plan:replacement,previous,candidate:verifiedCandidate,apk,save:async()=>{}}));assert.equal(count,0);
+ }finally{await rm(stage,{recursive:true,force:true})}
+}finally{delete process.env.RUSTORE_REPLACE_DRAFT}
+console.log('PASS: exact obsolete owned draft replacement, active baseline, preservation of privacy declaration, and no mutations if another version exists');
