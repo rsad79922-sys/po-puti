@@ -30,11 +30,18 @@ export function verifiedEvidence(report,candidate,sha){
 }
 export async function planRelease({api=new RuStoreApi(),state=null,sha=process.env.RUSTORE_SOURCE_SHA||process.env.GITHUB_SHA}={}){
  const plan=releasePlan(await api.versions());
- const decision=decide(plan,state,sha);
  if(process.env.RUSTORE_REPLACE_DRAFT==='1'){
   const detail=await api.detail(plan.active.versionId);
   if(String(plan.active.versionId)!=='2065012870'||plan.active.versionCode!==1||!Array.isArray(detail.packages)||detail.packages.length!==1||detail.packages[0].apkUid!=='2026/12/8/bb/7aca0f0f-5fe6-47cf-9d0c-c2c4490e22ba.zip'||Number(detail.packages[0].size)!==9786002)throw Error('Published APK container differs from previously verified active-store proof');
  }
+ const missingObsolete=process.env.RUSTORE_REPLACE_DRAFT==='1'&&state?.schema===1&&state.package===STORE_PACKAGE&&state.sourceSha==='e3bdbd415961e87fba115d5b2904615195d62398'&&sha==='264a79d5ed8c581cdf4029782b5e09b2fcd3e891'&&String(state.versionId)==='2065052980'&&state.versionCode===12&&state.phase==='uploaded'&&state.tested===true&&!plan.versions.some(v=>String(v.versionId)===String(state.versionId));
+ if(missingObsolete){
+  console.log('OLD_DRAFT_NO_LONGER_LISTED '+JSON.stringify(plan.versions));
+  if(plan.versions.some(v=>pending.has(v.status)))return {...plan,action:'wait',status:'EXISTING_CONSOLE_VERSION'};
+  const versionCode=Math.max(plan.nextVersionCode,13);
+  return {...plan,action:'build',sourceSha:sha,versionCode,versionName:'1.4.'+versionCode,nextVersionCode:versionCode,priorAbsent:true};
+ }
+ const decision=decide(plan,state,sha);
  if(state){
   const detail=await api.detail(state.versionId);
   if(!String(detail.moderInfo||'').startsWith(marker(state.sourceSha)))throw Error('Tracked version is not owned by this release automation');
@@ -58,7 +65,7 @@ export async function submitRelease({api=new RuStoreApi(),plan,previous,candidat
   await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${old.versionId}`,{method:'DELETE'});
   fresh=releasePlan(await api.versions());
   if(fresh.nextVersionCode>plan.versionCode||String(fresh.active.versionId)!==String(plan.active.versionId)||fresh.versions.some(v=>pending.has(v.status)))throw Error('Store changed after removing obsolete unpublished draft; no new upload');
- }else if(fresh.nextVersionCode!==plan.versionCode||fresh.active.versionId!==plan.active.versionId||fresh.versions.some(v=>pending.has(v.status)))throw Error('RuStore changed while tests were running; refusing stale release');
+ }else if((plan.priorAbsent?Math.max(fresh.nextVersionCode,13)!==plan.versionCode:fresh.nextVersionCode!==plan.versionCode)||fresh.active.versionId!==plan.active.versionId||fresh.versions.some(v=>pending.has(v.status)))throw Error('RuStore changed while tests were running; refusing stale release');
  const payload={publishType:'INSTANTLY',partialValue:100,whatsNew:'Обновлены регистрация по почте, восстановление пароля, расчёт маршрутов по городам, ссылки поездок, приглашения друзей, геолокация и интерфейс бонусов. Бонусная акция активируется отдельно.',moderInfo:marker(plan.sourceSha)+' Проверены email, вход, поиск и обновление с сохранением данных.'};
  if(process.env.RUSTORE_REPLACE_DRAFT==='1'){
   const detail=await api.detail(fresh.active.versionId);
