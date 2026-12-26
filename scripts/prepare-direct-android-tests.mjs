@@ -25,7 +25,8 @@ await copyFile('tests/native-android/SearchDateTest.java','android/app/src/test/
 
 await copyFile('tests/native-android/UpdatePolicyTest.java','android/app/src/test/java/ru/poputi/app/UpdatePolicyTest.java');
 
-for(const name of ['UpgradeContinuityTest','UpdatePromptTest'])await copyFile('tests/native-android/'+name+'.java',tests+'/'+name+'.java');
+// UpdatePromptTest uses the shared system-dialog/window helper as well.
+for(const name of ['UpgradeContinuityTest','UpdatePromptTest','SharedUiSmokeTest'])await copyFile('tests/native-android/'+name+'.java',tests+'/'+name+'.java');
 
 await copyFile('tests/native-android/IsolatedApiBridge.java',tests+'/IsolatedApiBridge.java');
 await mkdir('android/app/src/androidTest/assets',{recursive:true});
