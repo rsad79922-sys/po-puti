@@ -1,8 +1,8 @@
 import {readFile,writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
-import {RuStoreApi,STORE_PACKAGE} from './rustore-api.mjs';
+import {RuStoreApi,STORE_PACKAGE,releasePlan,downloadApk} from './rustore-api.mjs';
 import {inspectApk} from './inspect-android-apk.mjs';
-import {planRelease,submitRelease,verifiedEvidence,compatible} from './rustore-release.mjs';
+import {planRelease,submitRelease,verifiedEvidence,compatible,marker} from './rustore-release.mjs';
 const source='264a79d5ed8c581cdf4029782b5e09b2fcd3e891', exact='088a23113db12383b7faa5ba81f25cdbd06d43b731489bc6901067121b9b6f28', cert='cc1754a2125c477a391342a8a093c0f5e7efcacdca160947cdc91e012171138a';
 const dir='out/rustore';
 function typesOf(detail){
@@ -47,35 +47,43 @@ async function main(){
  }
  const state=JSON.parse(await readFile(dir+'/state.json','utf8'));
  const originalPlan=JSON.parse(await readFile('out/verified-plan.json','utf8'));
- const plan=await planRelease({api,state,sha:source});
- console.log('RETRY_PLAN '+JSON.stringify(plan));
- if(plan.action!=='build'||plan.priorAbsent!==true||plan.versionCode!==13||originalPlan.sourceSha!==source||originalPlan.versionCode!==13||String(plan.active.versionId)!==String(originalPlan.active.versionId))throw Error('Store state changed since exact-byte validation');
+ const versions=await api.versions(),own=versions.find(v=>String(v.versionId)==='2065067194');
+ if(state?.schema!==1||state.package!==STORE_PACKAGE||state.sourceSha!==source||state.apkSHA256!==exact||state.certificateSHA256!==cert||state.tested!==true||state.versionCode!==13||String(state.versionId)!=='2065067194'||state.phase!=='uploaded'||own?.versionStatus!=='DRAFT')throw Error('Protected uploaded draft no longer matches exact candidate; inspect status without another upload');
+ const others=versions.filter(v=>String(v.versionId)!=='2065067194');
+ if(others.some(v=>['DRAFT','AUTO_CHECK','MODERATION','TAKEN_FOR_MODERATION','READY_FOR_PUBLICATION','PARTIAL_ACTIVE'].includes(v.versionStatus)))throw Error('Another pending release exists; preserve');
+ const plan={...releasePlan(others),versionCode:13,versionName:'1.4.13',sourceSha:source,action:'build'};
+ if(originalPlan.sourceSha!==source||originalPlan.versionCode!==13||String(plan.active.versionId)!=='2065012870'||plan.active.versionCode!==1||String(plan.active.versionId)!==String(originalPlan.active.versionId))throw Error('Active release changed');
  compatible(previous,candidate,plan);
- const rawDetail=await api.detail(plan.active.versionId);
- const old=typesOf(rawDetail),expected=old;
- if(expected.length>50)throw Error('Existing privacy declarations require review');
- console.log('PRIVACY_DECLARATION_IDS '+JSON.stringify(expected));
- // The detail response groups types by category; creation accepts an array of IDs.
- const readDetail=api.detail.bind(api);
- api.detail=async id=>{const d=await readDetail(id);return {...d,privacyDataTypes:typesOf(d)}};
- const save=async next=>{await writeFile(dir+'/state.json',JSON.stringify({...next,runId:'51964820202',attempt:'1',validationRun:'51964820202',validationSha:'7984b16e48014b3239a3c80dfdef421e465296aa'},null,2)+'\n',{mode:0o600})};
- const request=api.request.bind(api);
- api.request=async(path,opt={})=>{
-  console.log('STORE_OPERATION '+(opt.method||'GET')+' '+path);
-  // Use provider's fully-qualified identifiers, not the illustrative 'location' in documentation.
-  if(path===`/public/v1/application/${STORE_PACKAGE}/version`&&opt.method==='POST'){const {privacyDataTypes,...body}=opt.body;opt={...opt,body};}
-  // No moderation submission until provider echoes all privacy IDs, including location.
-  if(path.endsWith('/commit?priorityUpdate=0')){
-    await backend();
-    const id=path.split('/').at(-2),d=await readDetail(id);
-    const actual=typesOf(d);console.log('ACTUAL_DECLARATION_IDS '+JSON.stringify(actual));console.log('DRAFT_PERMISSION_CATEGORIES '+JSON.stringify(Object.keys(d.permissions||{})));if(expected.some(x=>!actual.includes(x))||!actual.some(x=>/location/i.test(x))||!actual.some(x=>/email/i.test(x))||!String(d.privacyExplanation||'').includes('Фоновая геолокация не используется'))throw Error('Store did not retain all required disclosures; preserve uploaded draft for correction');
-  }
-  return request(path,opt);
- };
+ const active=await api.detail(plan.active.versionId),draft=await api.detail(state.versionId);
+ if(!Array.isArray(active.packages)||active.packages.length!==1||active.packages[0].apkUid!=='2026/12/8/bb/7aca0f0f-5fe6-47cf-9d0c-c2c4490e22ba.zip'||Number(active.packages[0].size)!==9786002||!String(draft.moderInfo||'').startsWith(marker(source)))throw Error('Active proof or draft ownership changed');
+ if(!Array.isArray(draft.packages)||draft.packages.length>1)throw Error('Unexpected package metadata; preserve');
+ if(draft.packages.length===1){
+  const p=draft.packages[0];
+  if(typeof p.apkUid!=='string'||!/^\d{4}\/\d{1,2}\/\d{1,2}\/[a-f0-9]{2}\/[a-f0-9-]{36}\.zip$/.test(p.apkUid))throw Error('Unexpected uploaded APK container');
+  await downloadApk('https://static.rustore.ru/'+p.apkUid,dir+'/owned.zip');
+  execFileSync('python3',['-c',"import zipfile\nwith zipfile.ZipFile('out/rustore/owned.zip') as z:\n a=[i for i in z.infolist() if i.filename.endswith('.apk')]\n assert len(a)==1 and 0<a[0].file_size<300*1024*1024\n with z.open(a[0]) as source, open('out/rustore/owned.apk','wb') as target:\n  target.write(source.read(300*1024*1024))"],{stdio:'pipe',timeout:30000});
+  if((await inspectApk(dir+'/owned.apk')).apkSHA256!==exact)throw Error('Owned uploaded APK bytes differ');
+ }else console.log('OWNED_EXACT_UPLOAD_CONFIRMED_BY_CHECKPOINT');
+ const expected=[...new Set([...typesOf(active),...typesOf(draft),'privacy.data.type.LOCATION.approximate','privacy.data.type.LOCATION.precise','privacy.data.type.PERSONAL_INFO.email_address'])];
+ // IDs independently verified in RuStore's public catalog data for a listing disclosing these three types.
+ if(expected.length>50)throw Error('Privacy declaration limit');
+ const privacyExplanation=String(draft.privacyExplanation||'');
+ if(!privacyExplanation.includes('Фоновая геолокация не используется'))throw Error('Required explanation absent; preserve');
  await backend();
- const result=await submitRelease({api,plan,previous,candidate,apk:'out/po-puti-release.apk',save});
- console.log('RUSTORE_SUBMITTED '+JSON.stringify({versionId:result.versionId,versionCode:13,versionName:'1.4.13',status:result.status,apkSHA256:exact,publishType:'INSTANTLY'}));
- const observed=(await api.versions()).find(v=>String(v.versionId)===String(result.versionId));
- if(observed){result.status=observed.versionStatus;await save(result);console.log('RUSTORE_VERIFIED_STATUS '+JSON.stringify({versionId:result.versionId,status:result.status,publishType:observed.publishType}));}
+ console.log('CORRECT_DRAFT_PRIVACY '+JSON.stringify(expected));
+ await api.request(`/public/v2/application/${STORE_PACKAGE}/version/${state.versionId}`,{method:'PATCH',body:{privacyDataTypes:expected,privacyExplanation,publishType:'INSTANTLY',partialValue:100}});
+ const after=await api.detail(state.versionId),actual=typesOf(after);
+ console.log('VERIFIED_DRAFT_PRIVACY '+JSON.stringify(actual));
+ if(expected.some(x=>!actual.includes(x))||!String(after.privacyExplanation||'').includes('Фоновая геолокация не используется'))throw Error('Provider did not retain all disclosure categories; preserve draft');
+ const current=(await api.versions()).find(v=>String(v.versionId)===String(state.versionId));
+ if(current?.versionStatus!=='DRAFT'||current.publishType!=='INSTANTLY')throw Error('Draft publication mode or status changed; preserve');
+ await backend();
+ const save=async()=>await writeFile(dir+'/state.json',JSON.stringify(state,null,2)+'\n',{mode:0o600});
+ try{await api.request(`/public/v1/application/${STORE_PACKAGE}/version/${state.versionId}/commit?priorityUpdate=0`,{method:'POST'})}
+ catch(e){if(/HTTP 429\b/.test(e.message)){state.deferredReason='PROVIDER_MODERATION_LIMIT';state.lastQuotaCheck=new Date().toISOString();await save()}throw e}
+ state.phase='submitted';state.status='AUTO_CHECK';delete state.deferredReason;await save();
+ console.log('RUSTORE_SUBMITTED '+JSON.stringify({versionId:state.versionId,versionCode:13,versionName:'1.4.13',status:state.status,apkSHA256:exact,publishType:'INSTANTLY'}));
+ const observed=(await api.versions()).find(v=>String(v.versionId)===String(state.versionId));
+ if(observed){state.status=observed.versionStatus;await save();console.log('RUSTORE_VERIFIED_STATUS '+JSON.stringify({versionId:state.versionId,status:state.status,publishType:observed.publishType}));}
 }
 try{await main()}catch(e){console.error('EXACT_RETRY_BLOCKED: '+e.message);process.exitCode=1}
