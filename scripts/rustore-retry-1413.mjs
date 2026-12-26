@@ -22,7 +22,7 @@ async function backend(){
  const r=await fetch('https://vputipoputka.ru/api/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
  const h=await r.json();if(!r.ok||h.ok!==true||h.release!==source)throw Error('Backend has changed; no store mutation');
 }
-const api=new RuStoreApi({origin:'https://public-api-m.rustore.ru',fetcher:async(url,opt)=>{
+const api=new RuStoreApi({origin:'https://public-api.rustore.ru',fetcher:async(url,opt)=>{
  const response=await fetch(url,opt);
  if(!response.ok){
   // Never emit response bodies or credentials. Report only known field names and error classes.
