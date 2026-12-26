@@ -63,7 +63,7 @@ async function main(){
  api.request=async(path,opt={})=>{
   console.log('STORE_OPERATION '+(opt.method||'GET')+' '+path);
   // Use provider's fully-qualified identifiers, not the illustrative 'location' in documentation.
-  if(path===\x60/public/v1/application/\x24{STORE_PACKAGE}/version\x60&&opt.method==='POST')opt={...opt,body:{...opt.body,privacyDataTypes:expected}};
+  if(path===`/public/v1/application/${STORE_PACKAGE}/version`&&opt.method==='POST')opt={...opt,body:{...opt.body,privacyDataTypes:expected}};
   // No moderation submission until provider echoes all privacy IDs, including location.
   if(path.endsWith('/commit?priorityUpdate=0')){
     await backend();
