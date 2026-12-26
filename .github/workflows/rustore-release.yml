@@ -1,6 +1,11 @@
-name: RuStore verified continuous release
+name: RuStore verified Android release 2026-12-26
 on:
+  push:
+    branches: [ops/rustore-release-20261226]
+    paths: [.github/workflows/rustore-release.yml]
   workflow_dispatch:
+env:
+  EXPECTED_SOURCE_SHA: 264a79d5ed8c581cdf4029782b5e09b2fcd3e891
 permissions:
   contents: read
 concurrency:
@@ -8,7 +13,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   plan:
-    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     environment: production
     timeout-minutes: 10
@@ -20,7 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -28,13 +33,14 @@ jobs:
         id: source
         run: |
           set -euo pipefail
-          test "$GITHUB_REF" = refs/heads/main
+          test "$GITHUB_REF" = refs/heads/ops/rustore-release-20261226
           git fetch origin main
-          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then echo 'ready=false' >> "$GITHUB_OUTPUT"; exit 0; fi
+          test "$(git rev-parse origin/main)" = "$EXPECTED_SOURCE_SHA"
+          git diff --exit-code origin/main HEAD -- www server native capacitor.config.json package.json package-lock.json scripts/prepare-android.mjs scripts/android-distribution.mjs
           node --input-type=module <<'JS'
           import {execFileSync} from 'node:child_process';
           import {appendFileSync} from 'node:fs';
-          const sha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+          const sha=process.env.EXPECTED_SOURCE_SHA;
           const r=await fetch('https://vputipoputka.ru/api/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
           const h=await r.json();const ready=r.ok&&h.ok===true&&h.release===sha;
           appendFileSync(process.env.GITHUB_OUTPUT,`ready=${ready}\nsha=${sha}\n`);
@@ -53,6 +59,7 @@ jobs:
         id: plan
         env:
           RUSTORE_SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          RUSTORE_REPLACE_DRAFT: '1'
           RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
         run: node scripts/rustore-release.mjs plan
@@ -106,7 +113,8 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ${{ needs.plan.outputs.source_sha }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -202,10 +210,12 @@ jobs:
         env:
           RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
           RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+          RUSTORE_REPLACE_DRAFT: '1'
         run: |
           set -euo pipefail
           git fetch origin main
           test "$(git rev-parse origin/main)" = "$RUSTORE_SOURCE_SHA" || { echo '::error::Main advanced during Android testing. A later run will build the new deployed revision.'; exit 1; }
+          git diff --exit-code origin/main HEAD -- www server native capacitor.config.json package.json package-lock.json scripts/prepare-android.mjs scripts/android-distribution.mjs
           node --input-type=module <<'JS'
           const r=await fetch('https://vputipoputka.ru/api/health',{redirect:'error',signal:AbortSignal.timeout(15000)});
           const h=await r.json();if(!r.ok||h.ok!==true||h.release!==process.env.RUSTORE_SOURCE_SHA)throw Error('Production backend changed or is unhealthy; no store mutation permitted');
