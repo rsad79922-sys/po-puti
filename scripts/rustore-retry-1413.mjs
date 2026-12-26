@@ -52,7 +52,7 @@ async function main(){
  if(plan.action!=='build'||plan.priorAbsent!==true||plan.versionCode!==13||originalPlan.sourceSha!==source||originalPlan.versionCode!==13||String(plan.active.versionId)!==String(originalPlan.active.versionId))throw Error('Store state changed since exact-byte validation');
  compatible(previous,candidate,plan);
  const rawDetail=await api.detail(plan.active.versionId);
- const old=typesOf(rawDetail),expected=[...new Set([...old,'location'])];
+ const old=typesOf(rawDetail),expected=[...new Set([...old,'privacy.data.type.LOCATION.approximate_location','privacy.data.type.LOCATION.precise_location','privacy.data.type.PERSONAL_INFO.email_address'])];
  if(expected.length>50)throw Error('Existing privacy declarations require review');
  console.log('PRIVACY_DECLARATION_IDS '+JSON.stringify(expected));
  // The detail response groups types by category; creation accepts an array of IDs.
@@ -62,6 +62,8 @@ async function main(){
  const request=api.request.bind(api);
  api.request=async(path,opt={})=>{
   console.log('STORE_OPERATION '+(opt.method||'GET')+' '+path);
+  // Use provider's fully-qualified identifiers, not the illustrative 'location' in documentation.
+  if(path===\x60/public/v1/application/\x24{STORE_PACKAGE}/version\x60&&opt.method==='POST')opt={...opt,body:{...opt.body,privacyDataTypes:expected}};
   // No moderation submission until provider echoes all privacy IDs, including location.
   if(path.endsWith('/commit?priorityUpdate=0')){
     await backend();
