@@ -1,4 +1,5 @@
 name: RuStore verified Android release 2026-12-26
+# One-time retry after the provider no longer listed the obsolete draft.
 on:
   push:
     branches: [ops/rustore-release-20261226]
