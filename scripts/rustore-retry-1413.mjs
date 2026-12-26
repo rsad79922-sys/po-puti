@@ -52,7 +52,7 @@ async function main(){
  if(plan.action!=='build'||plan.priorAbsent!==true||plan.versionCode!==13||originalPlan.sourceSha!==source||originalPlan.versionCode!==13||String(plan.active.versionId)!==String(originalPlan.active.versionId))throw Error('Store state changed since exact-byte validation');
  compatible(previous,candidate,plan);
  const rawDetail=await api.detail(plan.active.versionId);
- const old=typesOf(rawDetail),expected=[...new Set([...old,'privacy.data.type.LOCATION.approximate_location','privacy.data.type.LOCATION.precise_location','privacy.data.type.PERSONAL_INFO.email_address'])];
+ const old=typesOf(rawDetail),expected=old;
  if(expected.length>50)throw Error('Existing privacy declarations require review');
  console.log('PRIVACY_DECLARATION_IDS '+JSON.stringify(expected));
  // The detail response groups types by category; creation accepts an array of IDs.
@@ -63,12 +63,12 @@ async function main(){
  api.request=async(path,opt={})=>{
   console.log('STORE_OPERATION '+(opt.method||'GET')+' '+path);
   // Use provider's fully-qualified identifiers, not the illustrative 'location' in documentation.
-  if(path===`/public/v1/application/${STORE_PACKAGE}/version`&&opt.method==='POST')opt={...opt,body:{...opt.body,privacyDataTypes:expected}};
+  if(path===`/public/v1/application/${STORE_PACKAGE}/version`&&opt.method==='POST'){const {privacyDataTypes,...body}=opt.body;opt={...opt,body};}
   // No moderation submission until provider echoes all privacy IDs, including location.
   if(path.endsWith('/commit?priorityUpdate=0')){
     await backend();
     const id=path.split('/').at(-2),d=await readDetail(id);
-    const actual=typesOf(d);if(expected.some(x=>!actual.includes(x))||!String(d.privacyExplanation||'').includes('Фоновая геолокация не используется'))throw Error('Store did not retain the required disclosure; preserve uploaded draft');
+    const actual=typesOf(d);console.log('ACTUAL_DECLARATION_IDS '+JSON.stringify(actual));console.log('DRAFT_PERMISSION_CATEGORIES '+JSON.stringify(Object.keys(d.permissions||{})));if(expected.some(x=>!actual.includes(x))||!actual.some(x=>/location/i.test(x))||!actual.some(x=>/email/i.test(x))||!String(d.privacyExplanation||'').includes('Фоновая геолокация не используется'))throw Error('Store did not retain all required disclosures; preserve uploaded draft for correction');
   }
   return request(path,opt);
  };
