@@ -1,4 +1,4 @@
-name: Submit exact signed Android 1.4.13 with full privacy IDs
+name: Load exact signed Android 1.4.13 and inspect automatically detected privacy declarations
 on:
   push:
     branches: [ops/rustore-release-20261226]
