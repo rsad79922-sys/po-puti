@@ -1,4 +1,4 @@
-name: Retry exact signed Android 1.4.13 via reachable RuStore API
+name: Submit exact signed Android 1.4.13 with full privacy IDs
 on:
   push:
     branches: [ops/rustore-release-20261226]
