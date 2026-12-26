@@ -1,4 +1,4 @@
-name: Retry exact signed Android 1.4.13 via current RuStore API
+name: Retry exact signed Android 1.4.13 via reachable RuStore API
 on:
   push:
     branches: [ops/rustore-release-20261226]
