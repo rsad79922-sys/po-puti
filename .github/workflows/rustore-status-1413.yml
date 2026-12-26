@@ -1,0 +1,31 @@
+name: Read RuStore moderation status of Android 1.4.13
+on:
+  push:
+    branches: [ops/rustore-release-20261226]
+    paths: [.github/workflows/rustore-status-1413.yml]
+permissions:
+  contents: read
+concurrency:
+  group: po-puti-rustore-release
+  cancel-in-progress: false
+jobs:
+  status:
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Read version 2065067194 without making store changes
+        env:
+          RUSTORE_PRIVATE_KEY: ${{ secrets.RUSTORE_PRIVATE_KEY }}
+          RUSTORE_KEY_ID: ${{ secrets.RUSTORE_KEY_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import {RuStoreApi} from './scripts/rustore-api.mjs';
+          const a=new RuStoreApi(),versions=await a.versions(),target=versions.find(v=>String(v.versionId)==='2065067194');
+          console.log('RUSTORE_STATUS '+JSON.stringify({target:target?{versionId:target.versionId,versionCode:target.versionCode,versionName:target.versionName,status:target.versionStatus,publishType:target.publishType}:null,active:versions.filter(v=>['ACTIVE','PARTIAL_ACTIVE'].includes(v.versionStatus)).map(v=>({versionId:v.versionId,versionCode:v.versionCode,versionName:v.versionName,status:v.versionStatus}))}));
+          if(!target)throw Error('Target release missing from RuStore; no mutation performed');
+          JS
