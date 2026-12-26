@@ -29,3 +29,5 @@ jobs:
           console.log('RUSTORE_STATUS '+JSON.stringify({target:target?{versionId:target.versionId,versionCode:target.versionCode,versionName:target.versionName,status:target.versionStatus,publishType:target.publishType}:null,active:versions.filter(v=>['ACTIVE','PARTIAL_ACTIVE'].includes(v.versionStatus)).map(v=>({versionId:v.versionId,versionCode:v.versionCode,versionName:v.versionName,status:v.versionStatus}))}));
           if(!target)throw Error('Target release missing from RuStore; no mutation performed');
           JS
+
+# Read-only status check 2026-12-26 16:10 UTC
