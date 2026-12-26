@@ -79,6 +79,7 @@ try{
  const replacement=await planRelease({api:exact,state:oldDraft,sha:latestSha});
  assert.equal(replacement.action,'build');assert.equal(replacement.versionCode,13);
  assert.equal(replacement.superseded.versionId,oldDraft.versionId);
+ const missing=await planRelease({api:{...exact,versions:async()=>[active]},state:oldDraft,sha:latestSha});assert.equal(missing.action,'build');assert.equal(missing.versionCode,13);assert.equal(missing.priorAbsent,true);
  assert.equal((await planRelease({api:{...exact,versions:async()=>[active,existing,version(14,'MODERATION')]},state:oldDraft,sha:latestSha})).action,'wait');
  await assert.rejects(planRelease({api:{...exact,detail:async id=>String(id)===String(active.versionId)?proof:{moderInfo:'wrong draft'}},state:oldDraft,sha:latestSha}));
  const stage=await mkdtemp(tmpdir()+'/rustore-supersede-test-');
