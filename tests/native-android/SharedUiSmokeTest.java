@@ -17,18 +17,25 @@ public class SharedUiSmokeTest {
     @Test public void genericNotificationIsBoundToOptedInAccountAndClearedOnLogout() throws Exception {
         android.content.Context context=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getTargetContext();
         if(android.os.Build.VERSION.SDK_INT>=33)try(java.io.InputStream input=new android.os.ParcelFileDescriptor.AutoCloseInputStream(androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().getUiAutomation().executeShellCommand("pm grant "+context.getPackageName()+" android.permission.POST_NOTIFICATIONS"))){byte[] buffer=new byte[256];while(input.read(buffer)!=-1){}}
-        try(ActivityScenario<MainActivity> scenario=ActivityScenario.launch(MainActivity.class)){
-            long until=System.currentTimeMillis()+45000;
-            while(!"isolated-notification-session".equals(PoPutiRuStoreState.session(context))&&System.currentTimeMillis()<until){
-                CountDownLatch ready=new CountDownLatch(1);
-                scenario.onActivity(activity->activity.getBridge().getWebView().evaluateJavascript("if(document.getElementById('reg-username')&&window.Capacitor&&Capacitor.Plugins&&Capacitor.Plugins.PoPutiFeatures&&typeof restoreNativeSession==='function'&&!window.__notificationFixturePending){window.__notificationFixturePending=true;restoreNativeSession().then(()=>Capacitor.Plugins.PoPutiFeatures.setToken({token:'isolated-notification-session'}))}",ignored->ready.countDown()));
-                assertTrue(ready.await(5,TimeUnit.SECONDS));Thread.sleep(100);
-            }
-            assertEquals("isolated-notification-session",PoPutiRuStoreState.session(context));
+        // Exercise the real session-store plugin without a WebView. A dummy
+        // notification session must never be restored against the live API,
+        // whose 401/logout cleanup would race this background-service test.
+        PoPutiRuStoreState.disable(context,false);
+        AtomicReference<Boolean> stored=new AtomicReference<>(false);
+        PoPutiFeaturesPlugin sessionPlugin=new PoPutiFeaturesPlugin(){
+            @Override public android.content.Context getContext(){return context;}
+        };
+        sessionPlugin.setToken(new com.getcapacitor.PluginCall(null,"PoPutiFeatures","background-fixture","setToken",new com.getcapacitor.JSObject().put("token","isolated-notification-session")){
+            @Override public void resolve(){stored.set(true);}
+            @Override public void reject(String message){throw new AssertionError("Isolated native session storage failed");}
+        });
+        assertTrue("Actual native plugin must persist the fixture session",stored.get());
+        assertEquals("isolated-notification-session",PoPutiRuStoreState.session(context));
+        try{
             PoPutiRuStoreState.activate(context,"fixture-account","fixture-device-1234","isolated-notification-session","fcm");
             FixtureFcmService service=new FixtureFcmService();service.attach(context);
             java.util.Map<String,String> data=new java.util.HashMap<>();data.put("notificationId","fixture-note");data.put("recipientId","fixture-account");data.put("path","https://attacker.invalid/");
-            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); // UI is stopped: service must display without the WebView.
+            // No Activity/WebView exists: the service must display in the background.
             service.onMessageReceived(fcmMessage(data));service.onMessageReceived(fcmMessage(data));
             android.app.NotificationManager manager=(android.app.NotificationManager)context.getSystemService(android.content.Context.NOTIFICATION_SERVICE);
             awaitNotificationCount(manager,1);

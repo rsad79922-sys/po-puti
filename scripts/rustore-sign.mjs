@@ -9,10 +9,10 @@ async function privateFile(path){const s=await lstat(path);if(!s.isFile()||s.isS
 export async function signStore(stage,fingerprint){
  if(!/^\/var\/lib\/po-puti-rustore-builds\/run-\d+-\d+$/.test(stage)||!/^[a-f0-9]{64}$/.test(fingerprint))throw Error('Invalid store signing stage or expected public certificate');
  const directory=await lstat(stage);if(!directory.isDirectory()||directory.isSymbolicLink()||directory.uid!==0||(directory.mode&0o077)!==0)throw Error('Unsafe store signing directory');
- const dedicated='/etc/po-puti/rustore-signing',direct='/etc/po-puti/android-signing';
- const vault=existsSync(dedicated+'/po-puti-release.p12')?dedicated:direct;
+ const dedicated='/etc/po-puti/rustore-signing',original=dedicated+'/ru.vputipoputka.poputi',direct='/etc/po-puti/android-signing';
+ const vault=existsSync(original+'/po-puti-release.p12')?original:existsSync(dedicated+'/po-puti-release.p12')?dedicated:direct;
  const key=vault+'/po-puti-release.p12',password=vault+'/store-password';await privateFile(key);await privateFile(password);
- const alias=vault===direct?'po-puti-direct-release':(await readFile(vault+'/alias','utf8')).trim();
+ const alias=[direct,original].includes(vault)?'po-puti-direct-release':(await readFile(vault+'/alias','utf8')).trim();
  if(!/^[A-Za-z0-9_.-]{1,100}$/.test(alias))throw Error('Invalid protected signing alias');
  const certificate=new X509Certificate(run('keytool',['-exportcert','-keystore',key,'-storetype','PKCS12','-alias',alias,'-storepass:file',password]));
  if(certificate.fingerprint256.replaceAll(':','').toLowerCase()!==fingerprint)throw Error('Available Android signing key does not match the published RuStore certificate; no replacement key was created');
