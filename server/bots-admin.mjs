@@ -24,6 +24,18 @@ export function botsAdmin(c) {
   if(user.role!=='admin')throw fail('Нет прав администратора',403);
   const p=new URL(path,'http://localhost'),route=p.pathname;
   if(route==='/api/admin/bots/summary'&&method==='GET')return summary();
+  // MAX mini-app links are separate from Telegram/VK bot subscriptions.
+  // Read only existing, authenticated account links; never expose provider IDs or phone hashes.
+  if(route==='/api/admin/bots/max-accounts'){
+   if(method!=='GET')throw fail('Метод не поддерживается',405);
+   const page=Number(p.searchParams.get('page')||1),size=25;
+   if(!Number.isInteger(page)||page<1||page>100000)throw fail('Неверная страница');
+   const from=" FROM mini_accounts m JOIN users u ON u.id=m.user_id LEFT JOIN bonus_phone b ON b.user_id=u.id WHERE m.provider='max'";
+   const counts=get("SELECT COUNT(*) total, COALESCE(SUM(CASE WHEN u.blocked_at IS NULL THEN 1 ELSE 0 END),0) active, COALESCE(SUM(CASE WHEN b.user_id IS NOT NULL THEN 1 ELSE 0 END),0) verified"+from);
+   const items=all("SELECT u.id,u.name,u.username,u.role,u.blocked_at blockedAt,CASE WHEN b.user_id IS NOT NULL THEN 1 ELSE 0 END phoneVerified"+from+" ORDER BY u.created DESC,u.id LIMIT ? OFFSET ?",size,(page-1)*size).map(x=>({...x,phoneVerified:!!x.phoneVerified}));
+   return {page,size,...counts,items};
+  }
+
   if(route==='/api/admin/bots/messages'&&method==='GET'){
    const page=Number(p.searchParams.get('page')||1),status=p.searchParams.get('status')||'';
    if(!Number.isInteger(page)||page<1||page>100000)throw fail('Неверная страница');
