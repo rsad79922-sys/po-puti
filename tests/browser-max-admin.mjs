@@ -16,10 +16,10 @@ try{
  }
  await page.goto(app.base+'/#/profile');
  await page.locator('[data-action="account-tab"][data-tab="register"]').click();
- await page.locator('#reg-username').fill('browser_max_admin');await page.locator('#reg-password').fill('synthetic-password');await page.locator('[name="terms"]').check();await page.locator('#login-form [type="submit"]').click();await page.locator('#profile-form').waitFor();
+ await page.locator('#reg-username').fill('browser_max_admin');await page.locator('#reg-password').fill('synthetic-password');await page.locator('[name="terms"]').check();await page.locator('#login-form [type="submit"]').click();await page.locator('#search-form').waitFor();await page.goto(app.base+'/#/profile');await page.locator('#profile-form').waitFor();
  assert.equal(await page.locator('[data-v3-action="admin-section"][data-section="max"]').count(),0);
  db.prepare("UPDATE users SET role='admin' WHERE username='browser_max_admin'").run();
- await page.reload();await page.locator('#profile-form').waitFor();await page.goto(app.base+'/#/admin');
+ await page.goto(app.base+'/admin');await page.getByRole('heading',{name:'Кабинет администратора',exact:true}).waitFor();
  await page.locator('[data-v3-action="admin-section"][data-section="max"]').click();
  await page.locator('[data-max-admin]').waitFor();assert.equal(await page.locator('[data-max-admin] .stat strong').first().textContent(),'2');
  assert.equal(await page.locator('[data-max-profile]').count(),2);
