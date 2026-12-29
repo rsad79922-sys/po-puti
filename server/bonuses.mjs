@@ -99,23 +99,67 @@ export function createBonuses(life,{env=process.env}={}){
    return {ok:true,city};
   });
  }
- function calculate(c,ride,passenger){
-  const pp=phone(passenger),dp=phone(ride.driver_id);if(!pp||!dp||pp.phone_key===dp.phone_key)return;
-  if(get('SELECT 1 FROM bonus_awards WHERE passenger_key=?',pp.phone_key))return;
+ function calculate(c,ride,passenger,preview=false){
+  const pp=phone(passenger),dp=phone(ride.driver_id);if(!pp||!dp||pp.phone_key===dp.phone_key)return 'Проверьте номера участников';
+  if(get('SELECT 1 FROM bonus_awards WHERE passenger_key=?',pp.phone_key))return 'Бонус за этого пассажира уже рассматривался';
   // First actual journey: an earlier completed mutual confirmation disqualifies a new-passenger award.
   if(get(`SELECT 1 FROM requests b JOIN rides r ON r.id=b.ride_id
    JOIN ride_confirmations p ON p.ride_id=r.id AND p.user_id=b.user_id AND p.answer='yes'
    JOIN ride_confirmations d ON d.ride_id=r.id AND d.user_id=r.driver_id AND d.answer='yes'
    WHERE b.user_id=? AND b.status='accepted' AND r.cancelled=0 AND r.outcome='completed' AND r.moderation_blocked=0 AND
-   (r.departure_at<? OR (r.departure_at=? AND r.id<?) OR (r.departure_at IS NULL AND r.date<=?)) AND r.id<>? LIMIT 1`,passenger,ride.departure_at,ride.departure_at,ride.id,ride.date,ride.id))return;
+   (r.departure_at<? OR (r.departure_at=? AND r.id<?) OR (r.departure_at IS NULL AND r.date<=?)) AND r.id<>? LIMIT 1`,passenger,ride.departure_at,ride.departure_at,ride.id,ride.date,ride.id))return 'У пассажира уже была подтверждённая поездка';
   const evidence=all('SELECT * FROM bonus_geo_evidence WHERE ride_id=? AND user_id IN (?,?)',ride.id,ride.driver_id,passenger);
   const durationOk=[ride.driver_id,passenger].every(id=>{const from=evidence.find(e=>e.user_id===id&&e.phase==='departure'),to=evidence.find(e=>e.user_id===id&&e.phase==='arrival');return from&&to&&to.received_at-from.received_at>=Math.max(20*60000,(ride.estimated_arrival_at-ride.departure_at)*0.45)});
   const matched=evidence.length===4&&durationOk&&evidence.every(e=>e.city_distance<=30000&&e.accuracy<=1000);
   const repeat=get("SELECT 1 FROM requests b JOIN rides r ON r.id=b.ride_id WHERE b.user_id=? AND r.driver_id=? AND b.ride_id<>? AND b.status='accepted' LIMIT 1",passenger,ride.driver_id,ride.id);
   const note=(matched?'Две точки каждого участника совпадают с маршрутом; геолокация не доказывает поездку.':'Недостаточно или не совпадают данные геолокации.')+(repeat?' Есть повторные бронирования этой пары.':'');
   const candidates=[['passenger',passenger,pp.phone_key,c.passenger],['driver',ride.driver_id,dp.phone_key,c.driver]].filter(([kind,id,key,amount])=>amount>0&&personal(key)+amount<=c.user_cap&&(kind!=='driver'||personal(key,'driver')+amount<=c.driver_cap));
-  if(!candidates.length||totals().reserved+candidates.reduce((n,x)=>n+x[3],0)>c.budget)return;
+  if(!candidates.length)return 'Достигнут лимит или сумма бонуса равна нулю';
+  if(totals().reserved+candidates.reduce((n,x)=>n+x[3],0)>c.budget)return 'Недостаточно бюджета';
+  if(preview)return 'Ожидает расчёта';
   for(const [kind,id,key,amount] of candidates)run('INSERT INTO bonus_awards VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',randomUUID(),ride.id,id,passenger,pp.phone_key,key,kind,amount,'pending',note,clock(),clock());
+ }
+ // Read-only review list. A missing phone must never hide a ride or reserve money.
+ function review(c){
+  const now=clock();
+  const result=[];
+  const rows=all(`SELECT r.id,r.origin,r.destination,r.driver_id,r.departure_at,r.estimated_arrival_at,
+   r.date,r.outcome,r.cancelled,r.moderation_blocked,b.user_id passenger,
+   dp.user_id driverPhone,pp.user_id passengerPhone,d.answer driverAnswer,p.answer passengerAnswer,
+   du.blocked_at driverBlock,pu.blocked_at passengerBlock
+   FROM rides r LEFT JOIN requests b ON b.ride_id=r.id AND b.status='accepted'
+   LEFT JOIN users du ON du.id=r.driver_id LEFT JOIN users pu ON pu.id=b.user_id
+   LEFT JOIN bonus_phone dp ON dp.user_id=r.driver_id LEFT JOIN bonus_phone pp ON pp.user_id=b.user_id
+   LEFT JOIN ride_confirmations d ON d.ride_id=r.id AND d.user_id=r.driver_id
+   LEFT JOIN ride_confirmations p ON p.ride_id=r.id AND p.user_id=b.user_id
+   WHERE r.departure_at>=? AND r.departure_at<? ORDER BY r.departure_at DESC,r.id,b.user_id`,c.start_at,c.end_at);
+  for(const r of rows){
+   if(!routesMatch(c,r))continue;
+   const reasons=[];
+   if(r.cancelled)reasons.push('Отменена');
+   if(r.moderation_blocked||r.driverBlock!=null||r.passengerBlock!=null)reasons.push('Блокировка');
+   if(!r.passenger)reasons.push('Нет принятой брони');
+   if(!r.driverPhone)reasons.push('Водитель не подтвердил номер');
+   if(r.passenger&&!r.passengerPhone)reasons.push('Пассажир не подтвердил номер');
+   if(r.departure_at>now)reasons.push('Предстоящая поездка');
+   else if(r.passenger&&!r.cancelled){
+    if(r.driverAnswer!=='yes'||r.passengerAnswer!=='yes')reasons.push('Нет подтверждения поездки от обоих участников');
+    if(r.outcome!=='completed')reasons.push('Поездка не подтверждена системой');
+    if(!r.estimated_arrival_at)reasons.push('Не определено время прибытия');
+    else if(r.estimated_arrival_at>now)reasons.push('Ожидается прибытие');
+   }
+   const awards=r.passenger?all('SELECT kind,status FROM bonus_awards WHERE ride_id=? AND passenger_id=?',r.id,r.passenger):[];
+   if(!awards.length){
+    if(!active(c))reasons.push('Акция неактивна');
+    if(r.departure_at<c.enabled_at)reasons.push('Выезд до включения акции');
+    if(!reasons.length)reasons.push(calculate(c,r,r.passenger,true));
+   }
+   const manual=!!(r.passenger&&!r.cancelled&&!awards.length&&r.departure_at<=now&&
+    (!r.driverPhone||!r.passengerPhone||!r.estimated_arrival_at||r.outcome==='disputed'));
+   result.push({rideId:r.id,origin:r.origin,destination:r.destination,departure:r.departure_at,
+    driverId:r.driver_id,passengerId:r.passenger,manual,reasons,awards});
+  }
+  return result;
  }
  function scan(){
   const c=cfg();if(!active(c))return;
@@ -128,7 +172,7 @@ export function createBonuses(life,{env=process.env}={}){
     WHERE r.outcome='completed' AND r.cancelled=0 AND r.moderation_blocked=0 AND r.departure_at>=? AND r.departure_at<? AND r.estimated_arrival_at IS NOT NULL AND r.estimated_arrival_at<=?
     AND NOT EXISTS(SELECT 1 FROM bonus_awards a WHERE a.passenger_key=pp.phone_key)
     AND NOT EXISTS(SELECT 1 FROM users u WHERE u.id IN(r.driver_id,b.user_id) AND u.blocked_at IS NOT NULL)
-    ORDER BY r.departure_at,r.id LIMIT 1000`,Math.max(c.enabled_at,c.start_at),c.end_at,clock());
+    ORDER BY r.departure_at,r.id`,Math.max(c.enabled_at,c.start_at),c.end_at,clock());
    for(const r of found)if(routesMatch(c,r))calculate(c,r,r.passenger);
   });
  }
@@ -167,7 +211,7 @@ export function createBonuses(life,{env=process.env}={}){
   if(path==='/api/bonus/phone'&&method==='POST')return register(actor,data);
   if(path==='/api/bonus/location'&&method==='POST')return geo(actor,data);
   if(actor.role!=='admin')throw fail('Нет прав администратора',403);
-  if(path==='/api/admin/bonus'&&method==='GET'){const c=cfg(),sum=totals();return {campaign:c,totals:{...sum,remaining:c.budget-sum.reserved},participants:all('SELECT user_id,verified_at,provider FROM bonus_phone ORDER BY verified_at DESC LIMIT 200'),participantCount:get('SELECT COUNT(*) n FROM bonus_phone').n,items:all('SELECT * FROM bonus_awards ORDER BY created_at DESC LIMIT 200').map(a=>({...cleanAward(a),userId:a.user_id,passengerId:a.passenger_id,evidence:all('SELECT user_id,phase,received_at,accuracy,city_distance FROM bonus_geo_evidence WHERE ride_id=? AND user_id IN (?,?)',a.ride_id,get('SELECT driver_id FROM rides WHERE id=?',a.ride_id).driver_id,a.passenger_id)}))}}
+  if(path==='/api/admin/bonus'&&method==='GET'){const c=cfg(),sum=totals();return {campaign:c,review:review(c),totals:{...sum,remaining:c.budget-sum.reserved},participants:all('SELECT user_id,verified_at,provider FROM bonus_phone ORDER BY verified_at DESC LIMIT 200'),participantCount:get('SELECT COUNT(*) n FROM bonus_phone').n,items:all('SELECT * FROM bonus_awards ORDER BY created_at DESC LIMIT 200').map(a=>({...cleanAward(a),userId:a.user_id,passengerId:a.passenger_id,evidence:all('SELECT user_id,phase,received_at,accuracy,city_distance FROM bonus_geo_evidence WHERE ride_id=? AND user_id IN (?,?)',a.ride_id,get('SELECT driver_id FROM rides WHERE id=?',a.ride_id).driver_id,a.passenger_id)}))}}
   if(path==='/api/admin/bonus'&&method==='POST')return adminConfig(actor,data);
   const match=path.match(/^\/api\/admin\/bonus\/([a-f0-9-]+)$/);
   if(match&&method==='POST')return adminDecision(actor,match[1],data);

@@ -56,9 +56,29 @@ function ride(id,pid,{cancelled=0,outcome='completed',origin='Ижевск',dest
  if(both)run("INSERT INTO ride_confirmations VALUES(?,?, 'yes')",id,'driver');
 }
 ride('r1','p1');ride('r2','p2',{departure:dep+1});ride('r3','p3',{cancelled:1,departure:dep+2});
+// Reproduce a MAX booking before either phone is shared. No side effects on GET.
+run("INSERT INTO rides VALUES('future','driver','Ижевск','Нефтекамск','2027-01-16',?,?,NULL,0,0)",dep+86400000,arr+86400000);
+run("DELETE FROM bonus_phone WHERE user_id IN ('driver','p1','p2')");
+const review=id=>handle(admin,'/api/admin/bonus').review.find(x=>x.rideId===id);
+assert.match(review('future').reasons.join(),/Нет принятой брони.*Предстоящая/);
+assert.equal(review('r1').manual,false);
 t=arr+3600000;
+b.scan();
+assert.equal(review('r1').manual,true);
+assert.match(review('r1').reasons.join(),/Водитель не подтвердил номер.*Пассажир не подтвердил номер/);
+assert.equal(review('r3').manual,false);
+assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
+register('driver','79990000001');b.scan();
+assert.deepEqual(review('r1').reasons,['Пассажир не подтвердил номер']);
+assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
+register('p1','79990000002');register('p2','79990000003');
+assert.equal(review('r1').awards.length,0);
+assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
 b.scan();b.scan();
 const dash=handle(admin,'/api/admin/bonus');
+assert.equal(review('r1').awards.length,2);
+assert.equal(review('r1').manual,false);
+assert.match(review('r2').reasons.join(),/бюджета/);
 assert.equal(dash.totals.reserved,200);assert.equal(dash.totals.remaining,50);
 assert.equal(dash.items.length,2);assert(dash.items.every(i=>i.status==='pending'&&/Недостаточно/.test(i.reason)));
 const a=dash.items.find(i=>i.kind==='driver');
