@@ -312,7 +312,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired};
  if(path==='/api/mini-auth'&&method==='POST'){
    checkRate('mini:'+clientIp(req));
-   const user=await miniAuth(data);
+   const user=await miniAuth(data,data?.provider==='vk'&&data.action==='linkCurrent'?requireActor(req):null);
    return user?loggedIn(user,req,res):{chooseAccount:true};
  }
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
