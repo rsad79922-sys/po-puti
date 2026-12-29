@@ -21,8 +21,12 @@ function configuredEnv(env){
  try{
   const url=new URL(origin);
   if(env.VKID_WEB_AUTH_ENABLED!=='true'||!/^\d{1,20}$/.test(client)||client===VK_USER_APP_ID||client===String(env.VK_MINIAPP_ID)||
-   client===String(env.VK_OAUTH_CLIENT_ID)||url.protocol!=='https:'||url.origin!==origin||
-   env.VKID_WEB_REDIRECT_URI!==origin+base+'callback')return null;
+   url.protocol!=='https:'||url.origin!==origin||env.VKID_WEB_REDIRECT_URI!==origin+base+'callback')return null;
+  // The existing Web VK ID client may be reused only after explicit verification opt-in.
+  // Callback, state, PKCE and identity are separate from publication OAuth.
+  const reuse=client==='54973446';
+  if(reuse&&env.VKID_WEB_ALLOW_SHARED_CLIENT!=='true')return null;
+  if(client===String(env.VK_OAUTH_CLIENT_ID)&&!reuse)return null;
   return {client,origin,redirect:env.VKID_WEB_REDIRECT_URI};
  }catch{return null;}
 }

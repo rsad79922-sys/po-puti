@@ -6,17 +6,25 @@ import {createVkIdWeb} from '../server/vkid-web.mjs';
 import {isolatedServer} from './helpers/server.mjs';
 
 const origin='https://vkid-web-synthetic.example',callback=origin+'/vkid-web/callback',
- env={PUBLIC_ORIGIN:origin,VKID_WEB_AUTH_ENABLED:'true',VKID_WEB_CLIENT_ID:'1234567890',VKID_WEB_REDIRECT_URI:callback};
+ env={PUBLIC_ORIGIN:origin,VKID_WEB_AUTH_ENABLED:'true',VKID_WEB_CLIENT_ID:'54973446',VKID_WEB_REDIRECT_URI:callback,
+ VK_OAUTH_CLIENT_ID:'54973446',VKID_WEB_ALLOW_SHARED_CLIENT:'true'};
 let app=await isolatedServer({...env,VKID_WEB_AUTH_ENABLED:''});
 try{
  const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert(!config.vkidWeb);
+ assert.equal((await fetch(app.base+'/vkid-web/start',{redirect:'manual'})).status,404);
+}finally{await app.stop()}
+app=await isolatedServer({...env,VKID_WEB_ALLOW_SHARED_CLIENT:''});
+try{
+ const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert(!config.vkidWeb,'reuse must be explicit');
  assert.equal((await fetch(app.base+'/vkid-web/start',{redirect:'manual'})).status,404);
 }finally{await app.stop()}
 app=await isolatedServer(env);
 try{
  const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert.equal(config.vkidWeb,true);
  const start=await fetch(app.base+'/vkid-web/start',{redirect:'manual'});
- assert.equal(start.status,303);assert.equal(new URL(start.headers.get('location')).origin,'https://id.vk.com');
+ assert.equal(start.status,303);const target=new URL(start.headers.get('location'));assert.equal(target.origin,'https://id.vk.com');
+ assert.equal(target.searchParams.get('client_id'),'54973446');
+ assert.equal(target.searchParams.get('scope'),'vkid.personal_info');assert.equal(target.searchParams.get('redirect_uri'),callback);
  // No network access to VK: the fixture never follows this redirect.
 }finally{await app.stop()}
 const db=new DatabaseSync(':memory:');
@@ -35,6 +43,7 @@ const fakeFetch=async(url,options)=>{
  if(u.pathname==='/oauth2/auth'){
   assert.equal(q.get('client_id'),env.VKID_WEB_CLIENT_ID);assert.equal(q.get('redirect_uri'),callback);
   assert.equal(q.get('grant_type'),'authorization_code');assert.equal(q.get('state'),expectedState);
+  assert(!q.has('client_secret')&&!q.has('service_token')&&!body.has('client_secret')&&!body.has('service_token'),'no publication credentials');
   assert.equal(q.get('device_id'),'synthetic-device');assert.equal(body.get('code'),'synthetic-code');
   assert.equal(createHash('sha256').update(q.get('code_verifier')).digest('base64url'),expectedChallenge);
   return new Response(JSON.stringify({access_token:'synthetic-access',refresh_token:'never-store-refresh',id_token:'never-store-id',
@@ -50,7 +59,9 @@ const options={env,get,run,tx,clock:()=>clock,fail:(message,status)=>Object.assi
  actorOf:req=>{const x=String(req.headers.cookie||'').match(/(?:^|; )session=(existing|max_user)/)?.[1];return x?get('SELECT * FROM users WHERE id=?',x):null;},
  logIn:(u,req,res)=>{res.setHeader('set-cookie','session='+u.id+'; Path=/; HttpOnly; Secure');return {user:{id:u.id,role:u.role,username:u.username},token:'must-not-return'};},fetchImpl:fakeFetch};
 assert(!createVkIdWeb({...options,env:{...env,VK_MINIAPP_ID:env.VKID_WEB_CLIENT_ID}}).configured);
-assert(!createVkIdWeb({...options,env:{...env,VK_OAUTH_CLIENT_ID:env.VKID_WEB_CLIENT_ID}}).configured);
+assert(!createVkIdWeb({...options,env:{...env,VKID_WEB_ALLOW_SHARED_CLIENT:''}}).configured);
+assert(createVkIdWeb(options).configured);
+assert(!createVkIdWeb({...options,env:{...env,VKID_WEB_CLIENT_ID:'1111',VK_OAUTH_CLIENT_ID:'1111'}}).configured);
 assert(!createVkIdWeb({...options,env:{...env,VKID_WEB_REDIRECT_URI:origin+'/other'}}).configured);
 const web=createVkIdWeb(options);
 const server=createServer(async(req,res)=>{

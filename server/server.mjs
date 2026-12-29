@@ -6,7 +6,7 @@
  */
 import {createMiniAuth} from './mini-auth.mjs';
 import {createVkIdWeb} from './vkid-web.mjs';
-import {vkUserUiOrigin} from './vk-user-ui.mjs';
+import {vkUserApiRoute,vkUserStaticRoute,vkUserUiOrigin} from './vk-user-ui.mjs';
 import {migrateBonuses,createBonuses} from './bonuses.mjs';
 import {migrateVkBonusDraft,createVkBonusDraft} from './vk-bonus-draft.mjs';
 import http from 'node:http';
@@ -485,7 +485,7 @@ async function handleApi(req,res,path,data){const method=req.method;
 }
 // Direct links to application screens must load the SPA shell, not JSON 404.
 const appScreen = /^\/(?:login|search|publish|trips|wanted|wanted-new|notifications|profile|my-reviews|complaints|admin|ride\/[^/]+|reviews\/[^/]+|chat\/[^/]+\/[^/]+)\/?$/;
-async function serveStatic(req,res,pathname){
+async function serveStatic(req,res,pathname,{vkScoped=false}={}){
  let path=pathname==='/'?'/index.html':pathname;
  try{path=decodeURIComponent(path)}catch{throw jsonError('Неверный путь',400)}
  if(path==='/downloads/android-release.json'){
@@ -518,6 +518,13 @@ async function serveStatic(req,res,pathname){
  const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.svg':'image/svg+xml','.png':'image/png'};
  let body=await readFile(file);
  if(file===join(WEB,'privacy.html'))body=Buffer.from(renderPrivacyDocument(body.toString('utf8')));
+ if(vkScoped&&[join(WEB,'privacy.html'),join(WEB,'vk-publication-privacy.html')].includes(file)){
+  const content=body.toString('utf8').replaceAll('href="/styles.css"','href="/vk-miniapp/styles.css"')
+   .replaceAll('href="/privacy.html"','href="/vk-miniapp/privacy.html"')
+   .replaceAll('href="/#/profile"','href="https://vputipoputka.ru/#/profile"')
+   .replace('</head>','<link rel="icon" href="/vk-miniapp/icons/icon.svg"></head>');
+  body=Buffer.from(content);
+ }
  if(file===join(WEB,'index.html')){
   const inline=body.toString('utf8').match(/<script>([\s\S]*?)<\/script>/)?.[1];
   const hash=crypto.createHash('sha256').update(inline||'').digest('base64');
@@ -531,6 +538,27 @@ const server=http.createServer(async(req,res)=>{
  const startTime=Date.now();
  try{
  const reqUrl=new URL(req.url,'http://localhost');const origin=req.headers.origin;
+ const vkScopedApi=reqUrl.pathname.startsWith('/vk-miniapp/api/');
+ const vkStatic=vkUserStaticRoute(reqUrl.pathname);
+ // Reject normalized traversal originating under the Mini App prefix.
+ if(String(req.url||'').split('?')[0].startsWith('/vk-miniapp/')&&!reqUrl.pathname.startsWith('/vk-miniapp/'))throw jsonError('Файл не найден',404);
+ if(vkScopedApi||vkStatic){
+  const vkOrigin=vkUserUiOrigin();
+  if(!vkOrigin)throw jsonError('Файл не найден',404);
+  if(origin&&origin!==vkOrigin)throw jsonError('Origin не разрешён',403);
+  if(vkScopedApi){
+   const route=vkUserApiRoute(reqUrl.pathname,req.method);
+   if(!route)throw jsonError('Маршрут API не найден',404);
+   if(req.headers['x-po-puti-session'])throw jsonError('Вход ВКонтакте использует отдельную сессию',400);
+   if(req.headers.cookie)throw jsonError('Вход ВКонтакте не использует cookie-сессии',401);
+   if(!route.public){
+    if(!/^Bearer \S+$/.test(req.headers.authorization||''))throw jsonError('Необходим вход в аккаунт',401);
+    const actor=requireActor(req);
+    if(actor.role!=='user'||!q("SELECT 1 FROM mini_accounts WHERE provider='vk' AND user_id=?",actor.id))throw jsonError('Нужен профиль ВКонтакте',403);
+   }
+   reqUrl.pathname=route.path;
+  }else if(!['GET','HEAD'].includes(req.method))throw jsonError('Метод не поддерживается',405);
+ }
  const originAllowed=allowedOrigins.has(origin)||origin===(PUBLIC_ORIGIN||'http://'+req.headers.host);
  // Log only slow/aborted API requests, never tokens, IPs, URLs with query or bodies.
  if(reqUrl.pathname.startsWith('/api/')){
@@ -561,7 +589,8 @@ const server=http.createServer(async(req,res)=>{
  if(await vkMiniApp.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-miniapp:'+clientIp(req))}))return;
   if(vkPublicationOAuth.matches(reqUrl.pathname)&&await vkPublicationOAuth.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-oauth:'+clientIp(req))}))return;
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
-  if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};const output=await handleApi(req,res,reqUrl.pathname,data);if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}
+  if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};if(vkScopedApi&&reqUrl.pathname==='/api/mini-auth'&&data?.provider!=='vk')throw jsonError('Требуется вход ВКонтакте',400);const output=await handleApi(req,res,reqUrl.pathname,data);if(vkScopedApi)res.removeHeader('set-cookie');if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}
+  if(vkStatic)return await serveStatic(req,res,vkStatic,{vkScoped:true});
   if(req.method==='GET'||req.method==='HEAD')return await serveStatic(req,res,reqUrl.pathname);
   throw jsonError('Метод не поддерживается',405);
  }catch(error){if(!res.headersSent){send(res,{error:error.status?error.message:'Внутренняя ошибка сервера'},error.status||500)}else res.end();if(!error.status)console.error(error)}

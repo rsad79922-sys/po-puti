@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {createHmac,randomUUID} from 'node:crypto';
 import {chromium,webkit} from 'playwright';
 import {DatabaseSync} from 'node:sqlite';
+import sharp from 'sharp';
 import {isolatedServer} from './helpers/server.mjs';
 import {loopbackHttps} from './helpers/https.mjs';
 const secret='synthetic-vk-user-browser-secret';
@@ -24,6 +25,8 @@ try{
   VK_MINIAPP_USER_AUTH_ENABLED:'true',VK_MINIAPP_USER_SECRET:secret});
  tls.forwardTo(app.base);
  const legacy=await request('register',{username:'mini_existing_driver',password:'isolated-password',name:'Тестовый водитель'});
+ const photo='data:image/png;base64,'+(await sharp({create:{width:8,height:8,channels:3,background:'#43caba'}}).png().toBuffer()).toString('base64');
+ await request('profile',{name:'Тестовый водитель',photo},legacy.token);
  const date=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
  const ride=await request('rides',{from:'Москва',to:'Санкт-Петербург',date,time:'15:30',seats:3,price:600,car:'Тестовый автомобиль'},legacy.token);
  // Test-only exception: permit our synthetic public VK host to frame a loopback TLS fixture.
@@ -32,12 +35,17 @@ try{
  browser=await(engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{args:['--no-sandbox','--disable-features=LocalNetworkAccessChecks'],...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})}:{})});
  const context=await browser.newContext({ignoreHTTPSErrors:true,serviceWorkers:'block'}),page=await context.newPage(),errors=[],logs=[],requests=[];
  page.on('pageerror',err=>errors.push(err.message));page.on('console',m=>logs.push(m.text()));
- page.on('request',req=>{if(req.url().startsWith(tls.base+'/api/'))requests.push({path:new URL(req.url()).pathname,headers:req.headers()})});
+ page.on('request',req=>{if(req.url().startsWith(tls.base+'/'))requests.push({path:new URL(req.url()).pathname,headers:req.headers()})});
  let payload=launch(99),bridgeFallback=false;
  const fakeHost='https://vk.ru/vk-user-fixture';
  await page.route(fakeHost,route=>route.fulfill({contentType:'text/html',body:`<iframe title="VK Mini App" src="${tls.base}/vk-miniapp/?${bridgeFallback?'':payload.replaceAll('&','&amp;')}" width="500" height="800"></iframe>`}));
  await page.route('**/vk-miniapp/bridge.js',route=>route.fulfill({contentType:'text/javascript',body:'window.vkBridge={send:async(m)=>{if(m==="VKWebAppInit")return {};if(m==="VKWebAppGetLaunchParams")return '+JSON.stringify(Object.fromEntries(new URLSearchParams(payload)))+';throw Error("unexpected bridge operation")}};'}));
  await page.route(new RegExp('^https://(?!127\\.0\\.0\\.1:|vk\\.ru/vk-user-fixture)'),route=>route.abort());
+ // Model the production reverse proxy: only /vk-miniapp/ reaches the Po Puti service.
+ await page.route(tls.base+'/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  return path.startsWith('/vk-miniapp/')?route.fallback():route.fulfill({status:404,body:'different service'});
+ });
  await page.goto(fakeHost);
  const frame=page.frameLocator('iframe'),create=frame.getByRole('button',{name:'Создать профиль через ВКонтакте'});
  try{await create.waitFor({timeout:8000})}catch(e){console.error('FRAME',await page.locator('body').innerText(),await frame.locator('body').innerText().catch(()=>''),errors,logs,requests.map(r=>r.path));throw e}
@@ -61,9 +69,12 @@ try{
  const inner=page.frames().find(f=>f.url().startsWith(tls.base+'/vk-miniapp/'));
  assert(inner);assert(!inner.url().includes('sign='));
  assert.equal(await inner.evaluate(()=>localStorage.length+sessionStorage.length),0);
- assert(requests.some(r=>r.path==='/api/state'&&r.headers.authorization));
+ assert(requests.some(r=>r.path==='/vk-miniapp/api/state'&&r.headers.authorization));
  assert(requests.every(r=>!r.headers['x-po-puti-session']&&!r.headers.cookie));
- assert(requests.every(r=>!r.path.startsWith('/api/bonus')),'VK must not invoke MAX bonus UI');
+ assert(requests.every(r=>r.path.startsWith('/vk-miniapp/')),'No same-origin request may escape VK proxy namespace');
+ assert(requests.some(r=>r.path==='/vk-miniapp/styles.css'),'VK CSS must use proxy namespace');
+ assert(requests.some(r=>/^\/vk-miniapp\/uploads\//.test(r.path)),'VK profile image must use proxy namespace');
+ assert(requests.every(r=>!r.path.startsWith('/vk-miniapp/api/bonus')),'VK must not invoke MAX bonus UI');
  // Reopen with whichever launch parameter source VK host supplies; same profile.
  payload=launch(99);bridgeFallback=true;await page.reload();
  await frame.locator('#search-form').waitFor({timeout:15000});
@@ -79,6 +90,6 @@ try{
  await frame.getByRole('button',{name:'Войти и привязать ВКонтакте'}).click();
  await frame.locator('#search-form').waitFor({timeout:15000});
  assert.equal(db.prepare("SELECT user_id FROM mini_accounts WHERE provider='vk' AND external='100'").get().user_id,legacy.user.id);
- assert(!JSON.stringify(logs).includes(secret));assert.deepEqual(errors,[]);
+ assert(requests.every(r=>r.path.startsWith('/vk-miniapp/')));assert(!JSON.stringify(logs).includes(secret));assert.deepEqual(errors,[]);
  console.log('PASS: VK-hosted iframe shared app browser, consent before creation, bearer search/booking, repeat login and explicit existing-account link; no cookies/storage');
 }finally{db?.close();if(browser)await browser.close();if(app)await app.stop();await tls.stop();}
