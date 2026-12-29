@@ -10,8 +10,8 @@ export function vkUserUiOrigin(env=process.env){
 // Only these ordinary user API paths are forwarded through the existing
 // /vk-miniapp/ reverse-proxy location. No admin, bonus, webhook or generic proxy.
 const publicApi=new Set(['/api/public-config','/api/email-auth/config']);
-const readApi=/^\/api\/(?:public-config|email-auth\/(?:config|account)|client-config|state|search(?:\/places)?|routing\/config|places|wanted(?:-config)?|series|reviews\/(?:mine|public)|notifications|complaints)$/;
-const writeApi=/^\/api\/(?:mini-auth|email-auth\/bind\/(?:start|resend|finish)|privacy\/consent|account\/(?:delete|deletion-request)|logout|profile|routes\/estimate|rides(?:\/[\w-]+\/(?:route|cancel|vk-publication))?|series(?:\/[\w-]+\/(?:cancel|update))?|requests(?:\/[\w-]+\/(?:accept|reject|cancel))?|messages|reports|complaints|reviews|confirmations|notifications\/(?:read-all|[\w-]+\/read)|wanted(?:\/[\w-]+\/(?:cancel|update|offer))?|bots\/invite)$/;
+const readApi=/^\/api\/(?:public-config|email-auth\/(?:config|account)|account-links|client-config|state|search(?:\/places)?|routing\/config|places|wanted(?:-config)?|series|reviews\/(?:mine|public)|notifications|complaints)$/;
+const writeApi=/^\/api\/(?:mini-auth|account-links\/(?:code|revoke)|email-auth\/bind\/(?:start|resend|finish)|privacy\/consent|account\/(?:delete|deletion-request)|logout|profile|routes\/estimate|rides(?:\/[\w-]+\/(?:route|cancel|vk-publication))?|series(?:\/[\w-]+\/(?:cancel|update))?|requests(?:\/[\w-]+\/(?:accept|reject|cancel))?|messages|reports|complaints|reviews|confirmations|notifications\/(?:read-all|[\w-]+\/read)|wanted(?:\/[\w-]+\/(?:cancel|update|offer))?|bots\/invite)$/;
 export function vkUserApiRoute(pathname,method){
  if(!pathname.startsWith(base+'api/'))return null;
  const path=pathname.slice(base.length-1);

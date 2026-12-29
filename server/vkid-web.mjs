@@ -41,7 +41,7 @@ function configuredEnv(env){
 // Official VKCOM/vkid-web-sdk src/auth/auth.ts: exchangeCode and userInfo.
 // Fixed official endpoints, no environment endpoint override, no wall/email/phone permission.
 export function createVkIdWeb({env=process.env,get,run,tx,clock=Date.now,fail,unavailable,
- byEmail,hash,policy,actorOf,logIn,fetchImpl=fetch}={}){
+ byEmail,hash,policy,actorOf,logIn,accountLinks=null,fetchImpl=fetch}={}){
  const config=configuredEnv(env),flows=new Map();
  const deny=(status=401)=>{throw fail('Не удалось подтвердить вход через VK ID. Начните заново.',status)};
  const clean=()=>{for(const [key,value]of flows)if(value.expires<=clock())flows.delete(key)};
@@ -151,7 +151,8 @@ export function createVkIdWeb({env=process.env,get,run,tx,clock=Date.now,fail,un
   const mode=mapping?'login':current||flow.initiatorId?'linkCurrent':'choose';
   const consent='<label><input type="checkbox" name="consent" required> Подтверждаю обработку данных входа VK ID, описанную выше</label>';
   const terms='<label><input type="checkbox" name="terms" required> Принимаю <a href="/privacy.html" target="_blank" rel="noopener noreferrer">условия обработки данных «По пути»</a></label>';
-  const html=mode==='choose'?`<form data-action="create">${consent}${terms}<button>Создать профиль</button></form><hr><h2>Уже есть профиль?</h2><p>Если вы вошли через MAX или Telegram без пароля, сначала подтвердите почту и задайте пароль в существующем профиле. Не создавайте второй профиль.</p><form data-action="linkPassword"><label>Электронная почта или логин<input name="login" required autocomplete="username"></label><label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>${consent}<button>Войти и привязать VK ID</button></form>`:mode==='linkCurrent'?`<p>Вы уже вошли в профиль «По пути». Привязка будет выполнена только после подтверждения.</p><form data-action="linkCurrent">${consent}<button>Привязать VK ID к текущему профилю</button></form>`:'<form data-action="login"><button>Войти в мой профиль</button></form>';
+  const codeForm=accountLinks?.targetEnabled(provider)?`<form data-action="linkCode"><p>В уже открытом профиле «По пути» выберите привязку VK ID на сайте и получите одноразовый код.</p><label>Одноразовый код<input name="linkCode" autocomplete="one-time-code" required maxlength="19"></label>${consent}<button>Привязать VK ID по коду</button></form><hr>`:'';
+ const html=mode==='choose'?`<form data-action="create">${consent}${terms}<button>Создать профиль</button></form><hr><h2>Уже есть профиль?</h2>${codeForm}<p>Если вы вошли через MAX или Telegram без пароля, сначала подтвердите почту и задайте пароль в существующем профиле. Не создавайте второй профиль.</p><form data-action="linkPassword"><label>Электронная почта или логин<input name="login" required autocomplete="username"></label><label>Пароль<input type="password" name="password" required autocomplete="current-password"></label>${consent}<button>Войти и привязать VK ID</button></form>`:mode==='linkCurrent'?`<p>Вы уже вошли в профиль «По пути». Привязка будет выполнена только после подтверждения.</p><form data-action="linkCurrent">${consent}<button>Привязать VK ID к текущему профилю</button></form>`:'<form data-action="login"><button>Войти в мой профиль</button></form>';
   res.setHeader('content-type','text/html; charset=utf-8');
   res.end(`<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>По пути — вход VK ID</title><style>body{font:17px/1.5 system-ui;color:#162945;max-width:520px;margin:32px auto;padding:20px}form,label{display:grid;gap:12px;margin:12px 0}label:has(input[type=checkbox]){display:flex}button,input{font:inherit;padding:12px}button{background:#087cff;color:white;border:0;border-radius:10px;cursor:pointer}a{color:#075bb9}</style><main data-policy="${escape(policy())}" data-disclosure="${disclosure}"><h1>По пути · VK ID</h1><p>Мы проверяем авторизацию VK ID и сохраняем только подтверждённый идентификатор для связи с вашим профилем. Имя, почта, телефон и токены VK не сохраняются; права публикации и рассылки не запрашиваются. Запрос отзыва или удаления можно направить по контактам в <a href="/privacy.html" target="_blank" rel="noopener noreferrer">политике конфиденциальности</a>.</p>${html}<p id="status" role="status"></p><a href="/#/login">Отмена</a></main><script defer src="${base}client.js"></script></html>`);
  }
@@ -159,7 +160,7 @@ export function createVkIdWeb({env=process.env,get,run,tx,clock=Date.now,fail,un
   if(!config.visible)deny(404);
   sameOriginPost(req);
   const {key,flow}=getFlow(req,'complete'),data=await readBody(req),current=actorOf(req);
-  if(!data||typeof data!=='object'||current?.role==='admin'||flow.initiatorId&&flow.initiatorId!==current?.id||!['login','create','linkCurrent','linkPassword'].includes(data.action))deny();
+  if(!data||typeof data!=='object'||current?.role==='admin'||flow.initiatorId&&flow.initiatorId!==current?.id||!['login','create','linkCurrent','linkPassword','linkCode'].includes(data.action))deny();
   if(data.action!=='login'&&(data.consent!==true||data.disclosureVersion!==disclosure))deny();
   let proved;
   if(data.action==='linkPassword'){
@@ -178,6 +179,7 @@ export function createVkIdWeb({env=process.env,get,run,tx,clock=Date.now,fail,un
    else {
     if(id)deny(409);
     if(data.action==='linkCurrent'){if(!freshActor)deny();id=freshActor.id;}
+    else if(data.action==='linkCode'){if(freshActor||!accountLinks?.targetEnabled(provider))deny();id=accountLinks.consume(data.linkCode,provider);}
     else if(data.action==='linkPassword'){if(freshActor||get('SELECT hash FROM users WHERE id=?',proved.id)?.hash!==proved.hash)deny();id=proved.id;}
     else {
      if(freshActor||data.termsAccepted!==true||data.termsVersion!==policy())deny();

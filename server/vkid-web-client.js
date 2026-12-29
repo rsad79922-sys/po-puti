@@ -15,7 +15,7 @@ document.addEventListener('submit',async event=>{
   }
   const response=await fetch('/vkid-web/finish',{method:'POST',credentials:'same-origin',cache:'no-store',referrerPolicy:'no-referrer',
    headers:{'content-type':'application/json','x-po-puti-session':'cookie'},
-   body:JSON.stringify({action:form.dataset.action,consent:values.get('consent')==='on',termsAccepted:values.get('terms')==='on',termsVersion:main.dataset.policy,disclosureVersion:main.dataset.disclosure,login:values.get('login'),password:values.get('password')})});
+   body:JSON.stringify({action:form.dataset.action,consent:values.get('consent')==='on',termsAccepted:values.get('terms')==='on',termsVersion:main.dataset.policy,disclosureVersion:main.dataset.disclosure,login:values.get('login'),password:values.get('password'),linkCode:values.get('linkCode')})});
   const result=await response.json();if(!response.ok||result.user?.role!=='user')throw Error(result.error||'Вход не выполнен');
   form.reset();
   // Ordinary PWA nonsecret cookie-session marker, not a token.
