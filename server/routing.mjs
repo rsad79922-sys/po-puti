@@ -1,12 +1,14 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {fail} from './lifecycle.mjs';import {zoneAt,validZone,localToUTC,zonedTime} from './timezones.mjs';
+import communityCityData from './bonus-cities.json' with {type:'json'};
 const HOUR=3600000;
 // City centres are explicit map points, not inferred pickup addresses or invented road distances.
 const CITIES={'Москва':[37.6173,55.7558],'Санкт-Петербург':[30.3351,59.9343],'Казань':[49.1064,55.7963],'Нижний Новгород':[44.0059,56.3269],'Тверь':[35.9176,56.8587],'Воронеж':[39.2003,51.6608],'Владимир':[40.4066,56.1291],'Рязань':[39.7359,54.6292],'Тула':[37.6175,54.193],'Ярославль':[39.8845,57.6261],'Сочи':[39.7231,43.5855],'Краснодар':[38.9747,45.0355],'Ростов-на-Дону':[39.7015,47.2357],'Самара':[50.1018,53.1959],'Уфа':[55.9721,54.7388],'Екатеринбург':[60.5975,56.8389],'Пермь':[56.2294,58.0105],'Новосибирск':[82.9204,55.0302],'Омск':[73.3686,54.9893],'Тюмень':[65.5343,57.153],'Челябинск':[61.4026,55.1603],'Волгоград':[44.5018,48.708],'Саратов':[46.0342,51.5336],'Ульяновск':[48.4031,54.3142],'Ижевск':[53.2045,56.8526],'Нефтекамск':[54.247751,56.088483],'Калуга':[36.2612,54.5138],'Брянск':[34.3634,53.2434],'Белгород':[36.5873,50.5954],'Курск':[36.1926,51.7304],'Липецк':[39.602,52.6088],'Псков':[28.3345,57.8194],'Великий Новгород':[31.2755,58.5215],'Петрозаводск':[34.3469,61.7891],'Владивосток':[131.8855,43.1155],'Калининград':[20.4522,54.7104],'Иркутск':[104.2964,52.2864],'Хабаровск':[135.0719,48.4802]};
 // The Neftekamsk city point is from the Yandex Maps city geometry, not an address.
 const cityText=value=>String(value||'').normalize('NFC').trim().toLowerCase().replace(/ё/g,'е').replace(/^(?:г\.?\s+|город\s+)/,'').replace(/\s+/g,' ');
 // Community notices must not repeat free-text addresses or personal details.
-export const publicCommunityCity=value=>Object.keys(CITIES).find(c=>cityText(c)===cityText(value))||'';
+const communityCityNames=new Map([...communityCityData.map(([name])=>[cityText(name),name]),...Object.keys(CITIES).map(name=>[cityText(name),name])]);
+export const publicCommunityCity=value=>communityCityNames.get(cityText(value))||'';
 const settlementKind=new Set(['city','town','village','hamlet','municipality','locality']);
 function cityMatches(q,items){
  const exact=items.filter(p=>p.settlement&&cityText(p.name)===cityText(q));

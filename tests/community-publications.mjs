@@ -1,3 +1,4 @@
+import {publicCommunityCity} from '../server/routing.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
@@ -30,6 +31,7 @@ const fixture=http.createServer(async(req,res)=>{
  res.setHeader('content-type','application/json');res.end(JSON.stringify(platform==='telegram'?{ok:true,result}:{response:result}));
 });
 fixture.listen(0,'127.0.0.1');await once(fixture,'listening');
+assert.equal(publicCommunityCity('Агидель'),'Агидель');assert.equal(publicCommunityCity('Нефтекамск, ул. PRIVATE_ADDRESS'),'');
 const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_PUBLICATION_CHAT_ID:'-100987654',VK_WALL_TOKEN:'fixture-wall-user-token',VK_PUBLICATION_GROUP_ID:'123456',BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
 const child=spawn(process.execPath,['--import','./tests/helpers/bot-network.mjs','server/server.mjs'],{env,stdio:['ignore','pipe','pipe']});let output='',db;
 child.stderr.on('data',c=>output+=c);
