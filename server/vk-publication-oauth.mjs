@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {parseEnv} from 'node:util';
 import {fail} from './lifecycle.mjs';
 import {validateVkPublicationToken} from './community-publications-transport.mjs';
+import {verifyVkWallUnchangedEdit} from './vk-wall-promotion.mjs';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const opaque=s=>typeof s==='string'&&s.length>=20&&s.length<=4096&&/^[\x21-\x7e]+$/.test(s);
 const device=s=>typeof s==='string'&&s.length>=1&&s.length<=2048&&/^[\x21-\x7e]+$/.test(s);
@@ -14,6 +15,7 @@ const authError=code=>Object.assign(Error('VK authorization failed; credentials 
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 export const VK_OAUTH_CALLBACK='/api/bots/vk/oauth/callback';
 const cookieName='__Host-poputi_vk_oauth_flow',cookiePath='/',maxFlows=32;
+const bridgeAppId='54885524',webAppId='54973446',candidateLifetime=30*60000;
 
 async function privateRead(path){
  try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink()||(s.mode&0o077)||s.size>50000)throw authError('vk_oauth_storage_permissions');return await readFile(path,'utf8');}
@@ -29,12 +31,16 @@ async function privateWrite(path,text){
 export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fetcher=fetch,onConnected=async()=>{},validate=validateVkPublicationToken}={}){
  let origin='';try{const u=new URL(env.PUBLIC_ORIGIN);if(u.protocol==='https:'&&u.origin===env.PUBLIC_ORIGIN)origin=u.origin;}catch{}
  const clientId=env.VK_OAUTH_CLIENT_ID||'',groupId=String(env.VK_PUBLICATION_GROUP_ID||env.VK_GROUP_ID||''),configured=!!(origin&&/^\d{1,20}$/.test(clientId)&&/^\d{1,15}$/.test(groupId)&&Number(groupId)>0);
- const dir=join(dataDir,'vk-publication-oauth'),credentialFile=join(dir,'credentials.env');
+ const dir=join(dataDir,'vk-publication-oauth'),credentialFile=join(dir,'credentials.env'),candidateFile=join(dir,'bridge-wall-candidate.json'),promotionFile=join(dir,'bridge-wall-promotion.request'),promotionResult=join(dir,'bridge-wall-promotion-result.json');
+ const verifyPostId=String(env.VK_MINIAPP_WALL_VERIFY_POST_ID||'');
+ const candidateRequested=env.VK_MINIAPP_WALL_CANDIDATE_ENABLED==='true'&&String(env.VK_MINIAPP_ID)===bridgeAppId&&clientId===webAppId&&/^\d{1,15}$/.test(verifyPostId)&&Number(verifyPostId)>0;
+ const bridgeAllowed=env.VK_MINIAPP_WALL_PROMOTION_ENABLED==='true'&&String(env.VK_MINIAPP_ID)===bridgeAppId&&clientId===webAppId&&verifyPostId==='2'&&groupId==='244253179';
+ let candidateBusy=false,candidateError='',promotionBusy=false;
  let current=null,refreshFlight=null,activationFlight=null,credentialFlight=Promise.resolve(),timer=null,stopped=false,nextRefresh=0,lastError='',invalidated=false,storeReady=configured,miniBusy=false;
  if(configured)try{
   await mkdir(dir,{recursive:true,mode:0o700});const s=await lstat(dir);if(!s.isDirectory()||s.isSymbolicLink()||(s.mode&0o077))throw authError('vk_oauth_storage_permissions');
   const raw=await privateRead(credentialFile);
-  if(raw){try{const value=JSON.parse(Buffer.from(parseEnv(raw).VK_PUBLICATION_CREDENTIALS_BASE64||'','base64').toString());const mini=value.kind==='miniapp',expiry=mini?value.expiresAt===null||Number.isSafeInteger(value.expiresAt)&&value.expiresAt>0:Number.isSafeInteger(value.expiresAt);if(value.clientId===clientId&&value.groupId===groupId&&opaque(value.accessToken)&&expiry&&(mini||opaque(value.refreshToken)&&device(value.deviceId))){current=value;invalidated=!!value.invalidated;}else lastError='vk_oauth_saved_credentials_invalid';}catch{lastError='vk_oauth_saved_credentials_invalid';}}
+  if(raw){try{const value=JSON.parse(Buffer.from(parseEnv(raw).VK_PUBLICATION_CREDENTIALS_BASE64||'','base64').toString());const bridge=value.kind==='bridge_wall',mini=value.kind==='miniapp'||bridge,expiry=mini?value.expiresAt===null||Number.isSafeInteger(value.expiresAt)&&value.expiresAt>0:Number.isSafeInteger(value.expiresAt);if((bridge?value.applicationId===bridgeAppId&&String(env.VK_MINIAPP_ID)===bridgeAppId&&clientId===webAppId:value.clientId===clientId)&&value.groupId===groupId&&opaque(value.accessToken)&&expiry&&(mini||opaque(value.refreshToken)&&device(value.deviceId))){current=value;invalidated=!!value.invalidated;}else lastError='vk_oauth_saved_credentials_invalid';}catch{lastError='vk_oauth_saved_credentials_invalid';}}
   life.run("INSERT OR IGNORE INTO background_state(name) VALUES('vk_publication_oauth')");
  }catch(e){storeReady=false;lastError=safeCode(e);try{life.run("INSERT OR IGNORE INTO background_state(name) VALUES('vk_publication_oauth')");life.run("UPDATE background_state SET last_error=? WHERE name='vk_publication_oauth'",lastError);}catch{}}
  const clock=life.clock;
@@ -67,11 +73,84 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
  }
  async function accessToken(){
   if(!storeReady||!current)throw authError('vk_oauth_reauthorization_required');
-  if(current.kind==='miniapp'){if(invalidated||current.expiresAt!==null&&current.expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');return current.accessToken;}
+  if(current.kind==='bridge_wall'&&(!bridgeAllowed||!current.activated))throw authError('vk_oauth_reauthorization_required');
+  if(current.kind==='miniapp'||current.kind==='bridge_wall'){if(invalidated||current.expiresAt!==null&&current.expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');return current.accessToken;}
   if((invalidated||current.expiresAt-clock()<300000)&&clock()>=nextRefresh)try{await refresh()}catch{}
   if(invalidated||current.expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');return current.accessToken;
  }
- function summary(){return {configured:configured&&storeReady,connected:storeReady&&!!current&&(current.kind==='miniapp'&&current.expiresAt===null||current.expiresAt>clock())&&!invalidated&&lastError!=='vk_oauth_reauthorization_required',expiresAt:current?.expiresAt||null,authorizationSource:current?.kind==='miniapp'?'miniapp':current?'vkid':null,lastError,callbackUri:configured?origin+VK_OAUTH_CALLBACK:null};}
+ function summary(){return {configured:configured&&storeReady,connected:storeReady&&!!current&&(current.kind!=='bridge_wall'||bridgeAllowed&&current.activated)&&(['miniapp','bridge_wall'].includes(current.kind)&&current.expiresAt===null||current.expiresAt>clock())&&!invalidated&&lastError!=='vk_oauth_reauthorization_required',expiresAt:current?.expiresAt||null,authorizationSource:current?.kind==='bridge_wall'?'bridge_wall':current?.kind==='miniapp'?'miniapp':current?'vkid':null,lastError,callbackUri:configured?origin+VK_OAUTH_CALLBACK:null};}
+ // Separate diagnostic candidate; never becomes the active Web OAuth credential.
+ const candidateConfigured=()=>configured&&storeReady&&candidateRequested;
+ async function readCandidate(){
+  if(!storeReady)return null;
+  const raw=await privateRead(candidateFile);if(!raw)return null;
+  let value;try{value=JSON.parse(raw);}catch{throw authError('vk_candidate_storage_invalid');}
+  if(!candidateConfigured()||value.applicationId!==bridgeAppId||value.groupId!==groupId||value.verifyPostId!==verifyPostId||!/^([\w-]{43})$/.test(value.candidateId||'')||!opaque(value.accessToken)||!Number.isSafeInteger(value.validUntil)||value.validUntil<=clock()){
+   await rm(candidateFile,{force:true});return null;
+  }
+  return value;
+ }
+ async function candidateStatus(){
+  if(!candidateConfigured())return {configured:false,candidateVerified:false,writeVerified:false};
+  let value=null;try{value=await readCandidate();}catch(e){candidateError=safeCode(e);}
+  return {configured:true,candidateVerified:!!value,writeVerified:false,candidateId:value?.candidateId||null,candidateValidUntil:value?.validUntil||null,expiresAt:value?.expiresAt||null,lastError:candidateError};
+ }
+ async function verifyMiniAppCandidate(access,{expires}={}){
+  if(!candidateConfigured())throw authError('vk_candidate_not_configured');
+  if(!opaque(access))throw authError('vk_miniapp_token_invalid');
+  let expiresAt=null;if(expires!==undefined&&expires!==null){if(!Number.isSafeInteger(expires)||expires<0||expires>253402300799)throw authError('vk_miniapp_expiry_invalid');if(expires){expiresAt=expires*1000;if(expiresAt<=clock()+10000)throw authError('vk_oauth_reauthorization_required');}}
+  if(candidateBusy||promotionBusy)throw authError('vk_oauth_callback_busy');
+  candidateBusy=true;
+  try{
+   // Discard any stale candidate before a new explicit attempt; never touch credentials.env.
+   await privateRead(candidateFile);await rm(candidateFile,{force:true});
+   await validate(access,groupId,{fetcher,applicationId:bridgeAppId,verifyPostId});
+   const validUntil=Math.min(expiresAt??Infinity,clock()+candidateLifetime);
+   if(validUntil<=clock()+10000)throw authError('vk_oauth_reauthorization_required');
+   await privateWrite(candidateFile,JSON.stringify({kind:'bridge-wall-diagnostic',candidateId:randomBytes(32).toString('base64url'),applicationId:bridgeAppId,groupId,verifyPostId,accessToken:access,expiresAt,validUntil,writeVerified:false}));
+   candidateError='';return await candidateStatus();
+  }catch(e){candidateError=safeCode(e);throw authError(candidateError);}
+  finally{candidateBusy=false;}
+ }
+ // The only promotion entry is a one-shot 0600 operator marker, never HTTP.
+ async function promoteCandidateIfRequested(){
+  if(!storeReady||promotionBusy||candidateBusy||miniBusy||callbackBusy||activationFlight||refreshFlight)return;
+  promotionBusy=true;
+  let raw;try{raw=await privateRead(promotionFile);}catch(e){promotionBusy=false;throw e;}
+  if(!raw||candidateBusy||miniBusy||callbackBusy||activationFlight||refreshFlight){promotionBusy=false;return;}
+  miniBusy=true;
+  try{await rm(promotionFile,{force:true});}catch(e){promotionBusy=false;miniBusy=false;throw e;} // consume before any external write
+  if(!candidateConfigured()||!bridgeAllowed){promotionBusy=false;miniBusy=false;return;}
+  let installed=false,result={status:'failed',at:clock(),code:'vk_promotion_failed'};
+  try{
+   await privateWrite(promotionResult,JSON.stringify({status:'processing',at:clock()}));
+   const marker=JSON.parse(raw),candidate=await readCandidate();
+   if(!candidate||marker?.confirm!=='verify-same-post-and-promote'||marker.candidateId!==candidate.candidateId||marker.applicationId!==bridgeAppId||marker.groupId!==groupId||marker.postId!==verifyPostId)throw authError('vk_promotion_request_invalid');
+   // Never replace an unrelated existing credential or operate while the queue is active.
+   if(current||await privateRead(credentialFile))throw authError('vk_promotion_existing_credential');
+   if(life.get("SELECT enabled FROM community_publication_settings WHERE platform='vk'")?.enabled!==0)throw authError('vk_promotion_queue_not_paused');
+   await validate(candidate.accessToken,groupId,{fetcher,applicationId:bridgeAppId,verifyPostId});
+   if(candidate.validUntil<=clock()+10000)throw authError('vk_promotion_candidate_expired');
+   await verifyVkWallUnchangedEdit(candidate.accessToken,groupId,verifyPostId,{fetcher});
+   if(candidate.validUntil<=clock()+10000)throw authError('vk_promotion_candidate_expired');
+   const value={kind:'bridge_wall',applicationId:bridgeAppId,groupId,accessToken:candidate.accessToken,expiresAt:candidate.expiresAt,scope:['wall'],updatedAt:clock(),activated:false};
+   // Until activated:true is persisted, accessToken() refuses to serve the new credential.
+   installed=true;await store(value);
+   await onConnected();
+   result={status:'promoted',at:clock(),code:'',applicationId:bridgeAppId,writeVerified:true};
+   await rm(candidateFile,{force:true});await privateWrite(promotionResult,JSON.stringify(result));
+   await store({...value,activated:true});heartbeat();
+  }catch(e){
+   if(installed){
+    // No earlier credential was present; stop VK before discarding the failed staging credential.
+    try{life.run("UPDATE community_publication_settings SET enabled=0 WHERE platform='vk'");}catch{}
+    try{await rm(credentialFile,{force:true});}catch{}
+    current=null;invalidated=true;
+   }
+   result={status:'failed',at:clock(),code:safeCode(e)};candidateError=result.code;
+   await privateWrite(promotionResult,JSON.stringify(result));
+  }finally{promotionBusy=false;miniBusy=false;}
+ }
  async function connectMiniApp(access,{expires}={}){
   if(!configured||!storeReady)throw authError('vk_oauth_reauthorization_required');
   if(!opaque(access))throw authError('vk_miniapp_token_invalid');
@@ -131,7 +210,7 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
   res.setHeader('content-type','text/html; charset=utf-8');res.setHeader('cache-control','no-store');res.setHeader('referrer-policy','no-referrer');
   res.setHeader('content-security-policy',"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   const wallDenied=['vk_wall_scope_required','vk_oauth_wall_scope_missing'].includes(error);
-  const reason=wallDenied?'ВК не предоставил право публикации на стене (wall). Автопубликация не подключена. Уточните в поддержке ВК доступность wall.post для вашего Web-приложения.':
+  const reason=error==='vk_api_1051'?'VK ID не предоставил совместимое API-право стены. Не повторяйте этот способ авторизации; необходимо другое подтверждение, поддерживаемое ВК.':wallDenied?'ВК не предоставил право публикации на стене (wall). Автопубликация не подключена. Уточните в поддержке ВК доступность wall.post для вашего Web-приложения.':
    error==='vk_community_admin_rights_required'?'Войдите под аккаунтом администратора группы «По пути».':
    error.endsWith('_ip_restricted')?'ВК ограничил использование ключа по IP. Сервер не может публиковать поездки.':
    error==='vk_oauth_state_invalid'?'Сеанс истёк или уже использован. Начните подключение в одной вкладке браузера.':
@@ -155,11 +234,13 @@ export async function createVkPublicationOAuth(life,{env=process.env,dataDir,fet
  }
  async function kick(){if(stopped||!configured)return;try{
   heartbeat(lastError);if(!storeReady)return;
+  if(!candidateBusy&&!promotionBusy)try{await readCandidate();await promoteCandidateIfRequested();}catch(e){candidateError=safeCode(e);}
+  if(current?.kind==='bridge_wall'){if(!promotionBusy&&(!bridgeAllowed||!current.activated||invalidated||current.expiresAt!==null&&current.expiresAt<=clock())){life.run("UPDATE community_publication_settings SET enabled=0 WHERE platform='vk'");lastError='vk_oauth_reauthorization_required';heartbeat(lastError);}return;}
   if(current?.kind==='miniapp'){if(invalidated||current.expiresAt!==null&&current.expiresAt<=clock()){lastError='vk_oauth_reauthorization_required';heartbeat(lastError);return;}if(!current.activated)await activate();return;}
   if(current&&!current.activated)await activate();if(current&&(invalidated||current.expiresAt-clock()<300000)&&clock()>=nextRefresh)await refresh().catch(()=>{});
  }catch{lastError='vk_oauth_worker_failed';try{heartbeat(lastError)}catch{}console.error('[vk-publication-oauth] worker_failed');}}
  function startTimer(){if(configured&&!timer){timer=setInterval(kick,60000);timer.unref();kick();}}
  async function stop(){stopped=true;if(timer)clearInterval(timer);if(refreshFlight)try{await refreshFlight}catch{}if(activationFlight)try{await activationFlight}catch{}await credentialFlight;}
- function invalidate(token){return serializeCredential(async()=>{if(!storeReady||!current||current.accessToken!==token)return;invalidated=true;current.invalidated=true;lastError='vk_oauth_reauthorization_required';nextRefresh=0;await privateWrite(credentialFile,encoded(current));heartbeat(lastError);});}
- return {configured:configured&&storeReady,hasCredential:()=>storeReady&&!!current,accessToken,summary,status,handle,matches,start:startTimer,stop,kick,invalidate,connectMiniApp};
+ function invalidate(token,code=5){return serializeCredential(async()=>{if(!storeReady||!current||current.accessToken!==token||code!==5&&current.kind!=='bridge_wall')return false;invalidated=true;current.invalidated=true;if(current.kind==='bridge_wall')life.run("UPDATE community_publication_settings SET enabled=0 WHERE platform='vk'");lastError='vk_oauth_reauthorization_required';nextRefresh=0;await privateWrite(credentialFile,encoded(current));heartbeat(lastError);return true;});}
+ return {configured:configured&&storeReady,hasCredential:()=>storeReady&&!!current,accessToken,summary,status,handle,matches,start:startTimer,stop,kick,invalidate,connectMiniApp,candidateConfigured,candidateStatus,verifyMiniAppCandidate};
 }
