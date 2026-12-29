@@ -31,3 +31,8 @@ assert.equal(decodeBotUpdate('vk',{secret:env.VK_CALLBACK_SECRET,group_id:321},{
 assert.equal(decodeBotUpdate('vk',{type:'confirmation',secret:env.VK_CALLBACK_SECRET,group_id:123},{},env).confirmation,'code');
 assert.equal(botKeyboard('telegram',[[{label:'Меню',cmd:'menu'}]],true).resize_keyboard,true);
 console.log('PASS: authenticated private webhooks, platform keyboards, timeouts, flood waits, blocked recipients, redacted errors and stable VK retry identifiers');
+
+const join={type:'group_join',group_id:123,secret:env.VK_CALLBACK_SECRET,event_id:'join-1',object:{user_id:321}};
+assert.deepEqual(decodeBotUpdate('vk',join,{},env),{ignore:true});
+assert.deepEqual(decodeBotUpdate('vk',join,{},{...env,VK_MEMBERSHIP_ENABLED:'1'}),{ignore:true});
+assert.deepEqual(decodeBotUpdate('vk',join,{},{...env,VK_MEMBERSHIP_ENABLED:'1',VK_MEMBERSHIP_HMAC_KEY:'x'.repeat(32)}),{membership:'join',key:'join-1',externalId:'321'});
