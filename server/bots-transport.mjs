@@ -1,5 +1,5 @@
 import {timingSafeEqual} from 'node:crypto';
-import {vkMembershipEnabled} from './vk-membership.mjs';
+import {vkMembershipEnabled,vkGroupProfilesEnabled} from './vk-membership.mjs';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length>0&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const positive=value=>Number.isSafeInteger(Number(value))&&Number(value)>0;
 export function botConfiguration(env=process.env) {
@@ -21,6 +21,9 @@ export function decodeBotUpdate(platform,body,headers,env=process.env) {
  if(body.type==='confirmation')return {confirmation:env.VK_CONFIRMATION_CODE||''};
  if(body.type==='group_join'||body.type==='group_leave'){
   if(!vkMembershipEnabled(env))return {ignore:true};
+  // VK's group_join also covers unapproved requests and unsure event RSVPs.
+  // Never create a group profile until VK confirms actual membership.
+  if(vkGroupProfilesEnabled(env)&&body.type==='group_join'&&!['join','accepted','approved'].includes(body.object?.join_type))return {ignore:true};
   const user=body.object?.user_id,key=body.event_id;
   if(!positive(user)||!/^\d{1,16}$/.test(String(user))||typeof key!=='string'||!/^([\x21-\x7e]{1,150})$/.test(key))return {error:400};
   return {membership:body.type==='group_join'?'join':'leave',key,externalId:String(user)};

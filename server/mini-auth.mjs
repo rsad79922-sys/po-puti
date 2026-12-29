@@ -1,5 +1,6 @@
 import {createHmac,timingSafeEqual,randomBytes,randomUUID} from 'node:crypto';
 import {VK_USER_DISCLOSURE_VERSION,verifyVkUserLaunch} from './vk-user-launch.mjs';
+import {vkGroupProfilesEnabled,findVkGroupProfile,activateVkGroupProfile} from './vk-membership.mjs';
 
 export function verifyLaunch(provider,raw,env,now){
  if(provider==='vk')return verifyVkUserLaunch(raw,env,now);
@@ -31,6 +32,8 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
  provider TEXT NOT NULL, external TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  PRIMARY KEY(provider,external), UNIQUE(provider,user_id));
  CREATE TABLE IF NOT EXISTS mini_used(signature TEXT PRIMARY KEY, expires INTEGER NOT NULL);`);
+ const membership={get,run,clock,env};
+ const vkDisclosure=vkGroupProfilesEnabled(env)?'vk-user-auth-v2':VK_USER_DISCLOSURE_VERSION;
  return async (data,sessionActor=null)=>{
   const {provider,action}=data;
   const launch=verifyLaunch(provider,data.initData,env,clock());
@@ -39,7 +42,7 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
   const {external,name,signature}=launch;
   // Do not infer identity or merge profiles from VK names, group joins or email hints.
   if(provider==='vk'&&!['check','create','link','linkCurrent'].includes(action))deny();
-  if(provider==='vk'&&action!=='check'&&data.vkDisclosureVersion!==VK_USER_DISCLOSURE_VERSION)deny();
+  if(provider==='vk'&&action!=='check'&&data.vkDisclosureVersion!==vkDisclosure)deny();
   if(provider==='vk'&&action==='create'&&(data.termsAccepted!==true||data.termsVersion!==policy()))deny();
   let existing;
   if(provider==='vk'&&action==='linkCurrent'){
@@ -61,14 +64,16 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
    const chat=provider==='telegram'&&get("SELECT user_id FROM bot_identities WHERE platform='telegram' AND external_id=? AND active=1",external);
    if(chat?.user_id&&linked&&chat.user_id!==linked.user_id)deny();
    let id=linked?.user_id||chat?.user_id;
-   if(!id&&action==='check')return null;
+   const groupProfile=provider==='vk'?findVkGroupProfile(membership,external):null;
+   if(!id&&action==='check')return groupProfile&&!groupProfile.activated_at?{chooseAccount:true,groupProfile:true}:null;
    if(existing){
     if(id&&id!==existing.id)deny();
     id=existing.id;
     if(get('SELECT hash FROM users WHERE id=?',id)?.hash!==existing.hash)deny();
    }else if(!id){
     if(action!=='create'||data.termsAccepted!==true)deny();
-    id=randomUUID();
+    id=groupProfile&&!groupProfile.activated_at?groupProfile.profile_id:randomUUID();
+    if(unavailable(id)||get('SELECT 1 FROM users WHERE id=?',id))deny();
     run("INSERT INTO users(id,username,salt,hash,name,role,created) VALUES(?,?,?,?,?,'user',?)",id,'mini_'+randomBytes(12).toString('hex'),randomBytes(20).toString('hex'),randomBytes(64).toString('hex'),name,clock());
     run('INSERT INTO privacy_consents VALUES(?,?,?,?,?)',id,'terms',policy(),1,clock());
    }
@@ -77,8 +82,9 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
    if(!linked&&!chat?.user_id){
     if(get('SELECT 1 FROM mini_accounts WHERE provider=? AND user_id=?',provider,id))deny();
     run('INSERT INTO mini_accounts VALUES(?,?,?)',provider,external,id);
-    if(provider==='vk')run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',id,'vk_auth',VK_USER_DISCLOSURE_VERSION,1,clock());
+    if(provider==='vk')run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',id,'vk_auth',vkDisclosure,1,clock());
    }
+   if(provider==='vk'&&groupProfile)activateVkGroupProfile(membership,external,id);
    run('INSERT INTO mini_used VALUES(?,?)',signature,clock()+360000);
    return user;
   });

@@ -323,7 +323,7 @@ async function handleApi(req,res,path,data){const method=req.method;
    const vkUser=data?.provider==='vk';
    if(vkUser&&req.headers['x-po-puti-session']==='cookie')throw jsonError('Вход ВКонтакте использует отдельную сессию',400);
    const user=await miniAuth(data,vkUser&&data.action==='linkCurrent'?requireActor(req):null);
-   return user?loggedIn(user,req,res,vkUser?8*3600000:SESSION_MS):{chooseAccount:true};
+   return user?.chooseAccount===true?{chooseAccount:true,groupProfile:true}:user?loggedIn(user,req,res,vkUser?8*3600000:SESSION_MS):{chooseAccount:true};
  }
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
