@@ -10,10 +10,10 @@ try{
  const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(app.base+'/#/profile');await page.locator('#login-form').waitFor();
  await page.locator('[data-action="account-tab"][data-tab="register"]').click();
- await page.locator('#reg-username').fill('vk_bonus_browser');await page.locator('#reg-password').fill('browser-test-passphrase');await page.locator('[name="terms"]').check();await page.locator('#login-form [type="submit"]').click();await page.locator('#profile-form').waitFor();
+ await page.locator('#reg-username').fill('vk_bonus_browser');await page.locator('#reg-password').fill('browser-test-passphrase');await page.locator('[name="terms"]').check();await page.locator('#login-form [type="submit"]').click();await page.locator('#search-form').waitFor();await page.goto(app.base+'/#/profile');await page.locator('#profile-form').waitFor();
  assert.equal(await page.locator('[data-section="vk-bonus"]').count(),0);
  db.prepare("UPDATE users SET role='admin' WHERE username='vk_bonus_browser'").run();
- await page.reload();await page.locator('#profile-form').waitFor();await page.goto(app.base+'/#/admin');
+ await page.goto(app.base+'/admin');await page.getByRole('heading',{name:'Кабинет администратора',exact:true}).waitFor();
  await page.locator('[data-v3-action="admin-section"][data-section="vk-bonus"]').click();
  const form=page.locator('#vk-bonus-draft-form');await form.waitFor();
  assert.match(await page.locator('[data-vk-bonus-draft] .warning').textContent(),/Выключена/);
