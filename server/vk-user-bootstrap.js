@@ -23,7 +23,7 @@
    query=fields.toString();
   }
   if(!new URLSearchParams(query).has('sign'))throw Error('signed launch unavailable');
-  const response=await deadline(fetch('/api/public-config',{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}));
+  const response=await deadline(fetch('/vk-miniapp/api/public-config',{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'}));
   if(!response.ok)throw Error('config unavailable');
   const config=await response.json();if(typeof config?.privacy?.policyVersion!=='string')throw Error('policy unavailable');
   window.PO_PUTI_BACKEND=true;

@@ -5,6 +5,9 @@ import {chromium,webkit} from 'playwright';
 import {isolatedServer} from './helpers/server.mjs';
 
 const app=await isolatedServer(),db=new DatabaseSync(join(app.dir,'po-puti.sqlite'));let browser;
+// The live isolated server has its own WAL writer. Match its bounded busy timeout
+// for this fixture connection rather than fail on a simultaneous short transaction.
+db.exec('PRAGMA busy_timeout=5000');
 try{
  const engine=process.env.BROWSER_ENGINE||'chromium';
  browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{args:['--no-sandbox'],...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})}:{})});
