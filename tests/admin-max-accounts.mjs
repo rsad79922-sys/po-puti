@@ -29,6 +29,11 @@ try {
  await call('admin/bots/max-accounts',null,null,401);
  await call('admin/bots/max-accounts',one.token,null,403);
  await call('admin/bots/max-accounts',tg.token,null,403);
+ const members=await call('admin/bonus',admin.token);
+ assert.equal(members.participantCount,2);
+ assert.deepEqual(members.participants.map(x=>x.user_id).sort(),[one.user.id,two.user.id].sort());
+ assert.equal((await call('bonus',one.token)).participant,true);
+ assert.equal((await call('bonus',tg.token)).participant,false);
  const path='admin/bots/max-accounts';
  const first=await call(path,admin.token);
  assert.equal(first.total,2);assert.equal(first.active,2);assert.equal(first.verified,0);
