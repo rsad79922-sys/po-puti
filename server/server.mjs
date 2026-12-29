@@ -303,7 +303,7 @@ const vkPublicationOAuth=await createVkPublicationOAuth(life,{dataDir:DATA,onCon
  });
  const rideId=process.env.VK_OAUTH_VERIFY_RIDE_ID;if(rideId&&q('SELECT id FROM rides WHERE id=?',rideId)&&q("SELECT enabled FROM community_publication_settings WHERE platform='vk'")?.enabled)communityPublications.enqueue(rideId,{platforms:['vk']});
 }});
-const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:token=>vkPublicationOAuth.invalidate(token)})});
+const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()||process.env.VK_MINIAPP_WALL_PROMOTION_ENABLED==='true'?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:(token,code)=>vkPublicationOAuth.invalidate(token,code)})});
 const vkMiniApp=createVkMiniApp({oauth:vkPublicationOAuth});
 communityPublications.start();
 vkPublicationOAuth.start();
@@ -586,7 +586,7 @@ const server=http.createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(origin&&!originAllowed?403:204);res.end();return;}
   if(origin&&!originAllowed&&reqUrl.pathname.startsWith('/api/'))throw jsonError('Origin не разрешён',403);
   if(await vkidWeb.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vkid-web:'+clientIp(req))}))return;
- if(await vkMiniApp.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-miniapp:'+clientIp(req))}))return;
+  if(await vkMiniApp.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-miniapp:'+clientIp(req))}))return;
   if(vkPublicationOAuth.matches(reqUrl.pathname)&&await vkPublicationOAuth.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-oauth:'+clientIp(req))}))return;
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
   if(reqUrl.pathname.startsWith('/api/')){const data=req.method==='POST'?await parseBody(req):{};if(vkScopedApi&&reqUrl.pathname==='/api/mini-auth'&&data?.provider!=='vk')throw jsonError('Требуется вход ВКонтакте',400);const output=await handleApi(req,res,reqUrl.pathname,data);if(vkScopedApi)res.removeHeader('set-cookie');if(reqUrl.pathname==='/api/bots/webhook/vk'&&typeof output==='string'){res.writeHead(200,{'content-type':'text/plain; charset=utf-8','cache-control':'no-store'});res.end(output);}else send(res,output);return;}

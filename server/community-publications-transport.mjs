@@ -26,7 +26,7 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
   if(platform==='telegram'&&data.ok===true||platform==='vk'&&!data.error&&Object.hasOwn(data,'response'))return {ok:true,value:platform==='telegram'?data.result:data.response};
   if(platform==='telegram'&&method==='editMessageText'&&data.error_code===400&&String(data.description).toLowerCase().includes('message is not modified'))return {ok:true,unchanged:true};
   const code=Number(platform==='telegram'?data.error_code||response.status:data.error?.error_code||response.status);
-  if(platform==='vk'&&getVkToken&&code===5){try{await onVkAuthFailure?.(vkToken)}catch{}return {ok:false,code:'vk_authorization_required',retry:true,ambiguous:false,retryAfter:60};}
+  if(platform==='vk'&&getVkToken&&[5,7,15,27,1051].includes(code)){let stopped=false;try{stopped=await onVkAuthFailure?.(vkToken,code)===true;}catch{}if(code===5||stopped)return {ok:false,code:'vk_authorization_required',retry:true,ambiguous:false,retryAfter:60};}
   return {ok:false,code:Number.isInteger(code)?'api_'+code:'provider_rejected',...(platform==='vk'&&code===5?{authorizationReason:authorizationReason(data.error)}:{}),retry:response.status>=500||[1,6,9,10,29,429].includes(code),throttle:platform==='telegram'?code===429:[6,9,29].includes(code),ambiguous:response.status>=500,retryAfter:Math.min(86400,Math.max(1,Number(data.parameters?.retry_after)||30))};
  }
  function tgPayload(job,snapshot){return {chat_id:job.target,text:snapshot.text,reply_markup:{inline_keyboard:snapshot.buttons},link_preview_options:{is_disabled:true}};}
@@ -57,16 +57,21 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
  }
  return {create,edit,verify,reconcile,inspect:request};
 }
-export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId}={}){
+export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId,verifyPostId}={}){
  const transport=communityPublicationTransport({env:{VK_WALL_TOKEN:token},fetcher});
  const fail=code=>Object.assign(Error('VK authorization failed; credentials redacted'),{publicationCode:code});
  async function inspect(method,body={}){let r;for(let attempt=0;attempt<3;attempt++){r=await transport.inspect('vk',method,body);if(r.ok)return r.value;if(r.code!=='api_6'||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,1000));}throw fail('vk_'+r.code+(r.authorizationReason?'_'+r.authorizationReason:''));}
  let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
  if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
- if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId)))throw fail('vk_application_identity_invalid');}
+ if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId))||verifyPostId!==undefined&&(items.length!==1||String(items[0].id)!==String(applicationId)))throw fail('vk_application_identity_invalid');}
  const permissions=await inspect('account.getAppPermissions');if(!Number.isSafeInteger(permissions)||(permissions&8192)!==8192)throw fail('vk_wall_scope_required');
  const response=await inspect('groups.getById',{group_id:groupId,fields:'can_post'}),groups=Array.isArray(response)?response:response?.groups||[];
  if(!groups.some(g=>String(g.id)===groupId&&g.is_admin))throw fail('vk_community_admin_rights_required');
  await inspect('wall.get',{owner_id:'-'+groupId,filter:'owner',count:1});
+ if(verifyPostId!==undefined){
+  if(!applicationId||!id(verifyPostId))throw fail('vk_candidate_post_invalid');
+  const response=await inspect('wall.getById',{posts:'-'+groupId+'_'+verifyPostId}),posts=Array.isArray(response)?response:response?.items||[];
+  if(!posts.some(post=>String(post.id)===String(verifyPostId)&&String(post.owner_id)==='-'+groupId&&!post.is_deleted))throw fail('vk_candidate_post_readback_missing');
+ }
  return true;
 }
