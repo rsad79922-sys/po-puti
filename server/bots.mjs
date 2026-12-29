@@ -234,6 +234,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   inFlight=work().catch(()=>{run("UPDATE background_state SET last_error='bots_worker_failed' WHERE name='bots'");console.error('[bots-worker] failed; inspect admin queue');}).finally(()=>{inFlight=null;});return inFlight;
  }
  function start() {
+  vkMembership.start(); // Retention also runs when bot / membership processing is disabled.
   if(timer||!configured.telegram&&!configured.vk)return;
   // VK retries use the same persistent random_id; Telegram's ambiguous deliveries need reconciliation.
   run("UPDATE bot_outbox SET status=CASE WHEN identity_id IN (SELECT id FROM bot_identities WHERE platform='vk') THEN 'retry' ELSE 'uncertain' END,last_error='worker_interrupted' WHERE status='sending'");
@@ -241,7 +242,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   run("UPDATE bot_inbox SET status='failed',payload='{}',last_error='worker_interrupted' WHERE status='processing'");
   timer=setInterval(kick,1000);timer.unref();
  }
- async function stop(){stopped=true;if(timer)clearInterval(timer);if(inFlight)await inFlight;}
+ async function stop(){vkMembership.stop();stopped=true;if(timer)clearInterval(timer);if(inFlight)await inFlight;}
  function api(user,path,method,data) {
   if(path==='/api/bots/link/info'&&method==='POST')return linkInfo(user,data.token);
   if(path==='/api/bots/link/prepare'&&method==='POST')return linkInfo(user,data.token,true);
