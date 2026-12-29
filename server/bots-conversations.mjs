@@ -1,6 +1,7 @@
 import {randomUUID,randomBytes} from 'node:crypto';
 import {BOT_MENU,botDay,botCity} from './bots.mjs';
 import {fail} from './lifecycle.mjs';
+import {parseVkTimeRange} from './vk-route-filters.mjs';
 const nonce=()=>randomBytes(4).toString('hex');
 const button=(label,cmd)=>({label,cmd});
 const done=button('Главное меню','menu');
@@ -65,10 +66,17 @@ export function botConversations(c) {
    }
    send('Мои поездки',[[...(rides.length>5?[button('Ещё','trips:'+String(offset+5))]:[]),done]]);
   }
+  function vkFilterText(f){
+   return '\nВремя отправления: '+(f.timeFrom!=null?f.timeFrom+'–'+f.timeTo:'любое (местное время)')+'\nМаксимальная цена места: '+(f.maxPrice!=null?f.maxPrice+' ₽':'без ограничения');
+  }
+  function storedVkFilter(sub){
+   const f=get('SELECT * FROM vk_route_subscription_filters WHERE subscription_id=?',sub.id);
+   return vkFilterText({timeFrom:f?.time_from,timeTo:f?.time_to,maxPrice:f?.max_price});
+  }
   function subscriptions(offset=0) {
    const rows=all('SELECT * FROM bot_route_subscriptions WHERE identity_id=? ORDER BY created DESC,id LIMIT 6 OFFSET ?',id,offset);
    if(!rows.length)send('Подписок пока нет.');
-   for(const sub of rows.slice(0,5))send(`${sub.origin} ${sub.reverse?'↔':'→'} ${sub.destination}\nДаты: ${sub.date_from} — ${sub.date_to}\n${sub.active&&sub.expires>clock()?'🔔 Включена':'🔕 Отключена или истекла'}\nДействует до: ${new Date(sub.expires).toISOString().slice(0,10)}`,[[button(sub.active?'Отключить':'Включить','subtoggle:'+sub.id),button('Изменить','subedit:'+sub.id)],[button('Удалить','subdelete:'+sub.id)]]);
+   for(const sub of rows.slice(0,5))send(`${sub.origin} ${sub.reverse?'↔':'→'} ${sub.destination}\nДаты: ${sub.date_from} — ${sub.date_to}${i.platform==='vk'?storedVkFilter(sub):''}\n${sub.active&&sub.expires>clock()?'🔔 Включена':'🔕 Отключена или истекла'}\nДействует до: ${new Date(sub.expires).toISOString().slice(0,10)}`,[[button(sub.active?'Отключить':'Включить','subtoggle:'+sub.id),button('Изменить','subedit:'+sub.id)],[button('Удалить','subdelete:'+sub.id)]]);
    send('Управление подписками',[[button('Добавить маршрут','subscribe'),...(rows.length>5?[button('Ещё','subscriptions:'+String(offset+5))]:[])],[done]]);
   }
   async function requests(rideId,offset) {
@@ -80,7 +88,7 @@ export function botConversations(c) {
   }
   function subPreview() {
    s.step='preview';s.key=nonce();set(s);const d=s.data;
-   send(`Подписка: ${d.from} ${d.reverse?'↔':'→'} ${d.to}\nПоездки с ${d.dateFrom} по ${d.dateTo}\nУведомления до ${new Date(d.expires).toISOString().slice(0,10)}.\nОповещения только по выбранному маршруту.`,[[button('Сохранить','savesub:'+s.key),button('Изменить','restart')],[done]]);
+   send(`Подписка: ${d.from} ${d.reverse?'↔':'→'} ${d.to}\nПоездки с ${d.dateFrom} по ${d.dateTo}${i.platform==='vk'?vkFilterText(d):''}\nУведомления до ${new Date(d.expires).toISOString().slice(0,10)}.\nОповещения только по выбранному маршруту.`,[[button('Сохранить','savesub:'+s.key),button('Изменить','restart')],[done]]);
   }
   async function publishPreview() {
    const d=s.data,u=actor(id);d.routePoints=[d.fromPoint,d.toPoint];
@@ -180,7 +188,21 @@ export function botConversations(c) {
     d.date=value;s.step=s.flow==='search'?'passengers':'time';set(s);send(s.step==='passengers'?'Сколько пассажиров? Отправьте число от 1 до 7.':'Время отправления ЧЧ:ММ в часовом поясе '+d.fromPoint.timeZone+'.');return;
    }
    if(s.step==='dateTo'){const value=text==='anydate'?'9999-12-31':text;if(!botDay(value)||value<d.dateFrom)throw fail('Конечная дата должна быть не раньше начальной');d.dateTo=value;s.step='reverse';set(s);send('Включить обратное направление?',[[button('Да','yes'),button('Нет','no')],[done]]);return;}
-   if(s.step==='reverse'){if(!['yes','no'].includes(text))throw fail('Выберите «Да» или «Нет»');d.reverse=text==='yes';s.step='expires';set(s);send('Сколько дней действует подписка? Отправьте число (1–3650) или дату окончания ГГГГ-ММ-ДД.',[[button('30 дней','30'),button('90 дней','90')],[button('До отключения','forever')],[done]]);return;}
+   function askExpiry(){s.step='expires';set(s);send('Сколько дней действует подписка? Отправьте число (1–3650) или дату окончания ГГГГ-ММ-ДД.',[[button('30 дней','30'),button('90 дней','90')],[button('До отключения','forever')],[done]]);}
+   if(s.step==='reverse'){if(!['yes','no'].includes(text))throw fail('Выберите «Да» или «Нет»');d.reverse=text==='yes';
+    if(i.platform==='vk'){s.step='vkTimeRange';set(s);send('В какое время отправления искать поездки? Местное время города отправления. Введите интервал ЧЧ:ММ–ЧЧ:ММ (например 07:00–12:00 или 22:00–06:00) либо пропустите.',[[button('Любое время','anytime')],[done]]);}
+    else askExpiry();return;
+   }
+   if(s.step==='vkTimeRange'&&i.platform==='vk'&&s.flow==='subscribe'){
+    const range=text==='anytime'?{timeFrom:null,timeTo:null}:parseVkTimeRange(text);
+    if(!range)throw fail('Введите интервал ЧЧ:ММ–ЧЧ:ММ или нажмите «Любое время»');
+    Object.assign(d,range);s.step='vkMaxPrice';set(s);send('Максимальная цена одного места в рублях: целое число 0–100000, или пропустите.',[[button('Без ограничения цены','anyprice')],[done]]);return;
+   }
+   if(s.step==='vkMaxPrice'&&i.platform==='vk'&&s.flow==='subscribe'){
+    const value=text==='anyprice'?null:number(text,0,100000);
+    if(text!=='anyprice'&&value===null)throw fail('Введите целую цену 0–100000 ₽ или нажмите «Без ограничения цены»');
+    d.maxPrice=value;askExpiry();return;
+   }
    if(s.step==='expires'){const days=number(text,1,3650);d.expires=text==='forever'?253402300799000:days?clock()+days*86400000:botDay(text)?Date.parse(text+'T23:59:59Z'):0;if(d.expires<=clock())throw fail('Укажите будущий срок действия подписки');subPreview();return;}
    if(s.step==='passengers'){const qty=number(text,1,7);if(!qty)throw fail('Количество пассажиров: от 1 до 7');d.passengers=qty;await results(d);return;}
    if(s.step==='time'){if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text))throw fail('Введите время в формате ЧЧ:ММ');d.time=text;s.step='seats';set(s);send('Сколько свободных мест? От 1 до 7.');return;}

@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fail} from './lifecycle.mjs';
+import {serveVkUserUi} from './vk-user-ui.mjs';
 const base='/vk-miniapp/',paths=new Set([base,base+'bridge.js',base+'client.js',base+'connect',base+'status']);
 export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
  let origin='';try{const u=new URL(env.VK_MINIAPP_ORIGIN);if(u.protocol==='https:'&&u.origin===env.VK_MINIAPP_ORIGIN)origin=u.origin;}catch{}
@@ -23,6 +24,7 @@ export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
   ].join(''));
  }
  async function handle(req,res,url,{readBody,send,rate}){
+  if(await serveVkUserUi(req,res,url.pathname,env,rate))return true;
   if(!paths.has(url.pathname)&&url.pathname!=='/vk-connect')return false;
   if(url.pathname==='/vk-connect'){if(!configured)return false;if(req.method!=='GET')return false;res.writeHead(303,{location:'https://vk.ru/app'+appId,'cache-control':'no-store','referrer-policy':'no-referrer'});res.end();return true;}
   // A retired Mini App may launch the website but must never receive Web credentials.

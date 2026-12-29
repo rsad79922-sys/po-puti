@@ -29,7 +29,12 @@ try{
  const v=randomUUID();run('INSERT INTO bot_identities(id,platform,external_id,state_at,created) VALUES(?,?,?,?,?)',v,'vk','456',time,time);
  const vk=Number(run("INSERT INTO bot_outbox(identity_id,event_key,kind,next_attempt,created,status) VALUES(?,'crash','dialog',?,?,'sending')",v,time,time).lastInsertRowid);
  run("INSERT INTO bot_inbox(platform,event_key,identity_id,payload,status,created) VALUES('telegram','partial',?,'{}','processing',?)",i,time);
- await worker.stop();worker=make();worker.start();
+ await worker.stop();
+ run('INSERT INTO vk_membership_events VALUES(?,?,?,?)','123','f'.repeat(64),'join',time-90*86400000);
+ run('INSERT INTO vk_membership_members VALUES(?,?,?,?)','123','a'.repeat(64),1,time-90*86400000);
+ worker=make();worker.start();
+ assert.equal(get('SELECT count(*) n FROM vk_membership_events').n,0,'startup retention runs while membership intake is disabled');
+ assert.equal(get('SELECT count(*) n FROM vk_membership_members').n,0);
  assert.equal(get('SELECT status FROM bot_outbox WHERE id=?',crash).status,'uncertain');assert.equal(get('SELECT status FROM bot_outbox WHERE id=?',vk).status,'retry');
  assert.equal(get("SELECT status FROM bot_inbox WHERE event_key='partial'").status,'failed');
  assert(get("SELECT 1 FROM bot_outbox WHERE event_key LIKE 'recovery:%'"));

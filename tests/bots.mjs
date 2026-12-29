@@ -12,7 +12,7 @@ import {botHash} from '../server/bots.mjs';
 const captured=[],dir=await mkdtemp(join(tmpdir(),'poputi-bots-')),road=await roadFixture();
 const fixture=http.createServer(async(req,res)=>{const parts=[];for await(const part of req)parts.push(part);captured.push({path:req.url,body:req.headers['content-type'].includes('form-urlencoded')?Object.fromEntries(new URLSearchParams(Buffer.concat(parts).toString())):JSON.parse(Buffer.concat(parts))});res.setHeader('content-type','application/json');res.end(JSON.stringify(req.url.startsWith('/vk')?{response:123}:{ok:true,result:{message_id:123}}));});
 fixture.listen(0,'127.0.0.1');await once(fixture,'listening');
-const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_WEBHOOK_SECRET:'test_webhook_secret_'.repeat(3),TELEGRAM_BOT_USERNAME:'poputi_fixture_bot',VK_BOT_TOKEN:'fixture-token',VK_GROUP_ID:'123456',VK_CALLBACK_SECRET:'fixture_vk_secret_'.repeat(3),VK_CONFIRMATION_CODE:'fixture-confirmation',BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
+const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_WEBHOOK_SECRET:'test_webhook_secret_'.repeat(3),TELEGRAM_BOT_USERNAME:'poputi_fixture_bot',VK_BOT_TOKEN:'fixture-token',VK_GROUP_ID:'123456',VK_CALLBACK_SECRET:'fixture_vk_secret_'.repeat(3),VK_CONFIRMATION_CODE:'fixture-confirmation',VK_MEMBERSHIP_ENABLED:'1',VK_MEMBERSHIP_HMAC_KEY:'synthetic-test-key-'.repeat(3),BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
 const child=spawn(process.execPath,['--import','./tests/helpers/bot-network.mjs','server/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
 let output='';child.stderr.on('data',c=>output+=c);
 let db;
@@ -24,6 +24,32 @@ try{
  const register=async username=>api('/register','',{username,password:'bot-test-password'});
  const admin=await register('bot_admin'),driver=await register('bot_driver'),p1=await register('bot_passenger_one'),p2=await register('bot_passenger_two');
  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(admin.user.id);
+ // Run through real HTTP callbacks, while the message bot remains disabled.
+ const beforeUsers=query('SELECT count(*) n FROM users').n;
+ const beforeIdentities=query('SELECT count(*) n FROM bot_identities').n;
+ const memberEvent={type:'group_join',group_id:123456,secret:env.VK_CALLBACK_SECRET,event_id:'member-1',object:{user_id:99999,join_type:'join'}};
+ async function memberHook(payload,expected=200){
+  const res=await fetch(base+'/api/bots/webhook/vk',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+  assert.equal(res.status,expected);
+  if(expected===200)assert.equal(await res.text(),'ok');
+ }
+ await memberHook({...memberEvent,secret:'wrong'},403);
+ await memberHook({...memberEvent,group_id:321},403);
+ await memberHook({...memberEvent,event_id:''},400);
+ await memberHook(memberEvent);await memberHook(memberEvent);
+ await memberHook({...memberEvent,type:'group_leave',event_id:'member-2'});
+ await memberHook(memberEvent); // Replay cannot restore membership.
+ await memberHook({...memberEvent,event_id:'member-3',object:{user_id:12345}});
+ const membership=await api('/admin/bots/vk-membership',admin.token);
+ assert.deepEqual({...membership,lastReceivedAt:0},{enabled:true,retentionDays:90,observed:2,lastObservedJoined:1,joinEvents:2,leaveEvents:1,lastReceivedAt:0,coverage:'callback_observed_only'});
+ await api('/admin/bots/vk-membership',driver.token,undefined,403);
+ assert.equal(query('SELECT count(*) n FROM users').n,beforeUsers);
+ assert.equal(query('SELECT count(*) n FROM bot_identities').n,beforeIdentities);
+ assert.equal(query('SELECT count(*) n FROM bot_outbox').n,0);
+ assert.equal(query('SELECT count(*) n FROM bot_inbox').n,0);
+ assert.equal(captured.length,0);
+ assert.equal(query('SELECT count(*) n FROM vk_membership_events').n,3);
+ assert(rows('SELECT member_key FROM vk_membership_members').every(x=>/^[a-f0-9]{64}$/.test(x.member_key)));
  const reason='Изолированное тестирование';
  await api('/admin/bots/channel',admin.token,{platform:'telegram',enabled:true,reason});
  await api('/admin/bots/channel',admin.token,{platform:'vk',enabled:true,reason});
@@ -49,9 +75,9 @@ try{
  }
  async function chooseCity(p,e,name){await hook(p,e,name);const s=st(p,e);assert(s.choices.length);await hook(p,e,'pick:'+s.choice+':0');}
  const date=new Date(Date.now()+4*86400000).toISOString().slice(0,10);
- async function subscribe(p,e,from,to,reverse=false){
+ async function subscribe(p,e,from,to,reverse=false,timeRange='anytime',maxPrice='anyprice'){
   await hook(p,e,'subscribe');await chooseCity(p,e,from);await chooseCity(p,e,to);
-  await hook(p,e,date);await hook(p,e,date);await hook(p,e,reverse?'yes':'no');await hook(p,e,'30');
+  await hook(p,e,date);await hook(p,e,date);await hook(p,e,reverse?'yes':'no');if(p==='vk'){await hook(p,e,timeRange);await hook(p,e,maxPrice);}await hook(p,e,'30');
   await hook(p,e,'savesub:'+st(p,e).key);
  }
  const initialUsers=query('SELECT count(*) n FROM users').n;
@@ -65,10 +91,13 @@ try{
  await link('telegram',404,admin);assert.equal(query('SELECT count(*) n FROM users').n,initialUsers,'administrator links the existing account instead of creating a duplicate');
  await hook('telegram',404,'/api/admin/bots/channel');assert.equal(query("SELECT enabled FROM bot_settings WHERE platform='telegram'").enabled,1,'chat input never opens administrative API operations');
  await subscribe('telegram',101,'Нефтекамск','Ижевск',true);
- await subscribe('vk',202,'Нефтекамск','Ижевск');
+ await subscribe('vk',202,'Нефтекамск','Ижевск',false,'07:00–09:00','600');
+ const vkSub=query('SELECT id FROM bot_route_subscriptions WHERE identity_id=?',ident('vk',202).id);
+ assert.deepEqual({...query('SELECT time_from,time_to,max_price FROM vk_route_subscription_filters WHERE subscription_id=?',vkSub.id)},{time_from:'07:00',time_to:'09:00',max_price:600});
+ await subscribe('vk',202,'Нефтекамск','Ижевск',false,'08:00–08:00','500'); // overlap must still deliver once
  await subscribe('telegram',101,'Нефтекамск','Уфа');
  await subscribe('telegram',101,'Нефтекамск','Ижевск',true); // overlapping subscriptions deduplicate deliveries
- assert.equal(query('SELECT count(*) n FROM bot_route_subscriptions').n,4);
+ assert.equal(query('SELECT count(*) n FROM bot_route_subscriptions').n,5);
  // Publish through the real bot wizard and existing road/ride handler.
  await hook('telegram',303,'publish');await chooseCity('telegram',303,'Нефт');await chooseCity('telegram',303,'Ижевск');
  for(const value of [date,'08:00','3','500','Lada Vesta'])await hook('telegram',303,value);
@@ -77,17 +106,25 @@ try{
  const ride=query('SELECT * FROM rides WHERE driver_id=?',driver.user.id);assert(ride);assert.equal(ride.departure_timezone,'Asia/Yekaterinburg');
  await wait(()=>query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",ride.id).n===2);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND identity_id=? AND ref_id=?",ident('telegram',101).id,ride.id).n,1);
+ assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND identity_id=? AND ref_id=?",ident('vk',202).id,ride.id).n,1,'overlapping VK filters deduplicate');
  // Same webhook delivery (including confirmation) cannot publish or notify twice.
  const duplicate=await fetch(base+'/api/bots/webhook/telegram',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':env.TELEGRAM_WEBHOOK_SECRET},body:JSON.stringify(update.payload)});assert.equal(duplicate.status,200);
  assert.equal(query('SELECT count(*) n FROM rides WHERE driver_id=?',driver.user.id).n,1);
  const appState=await api('/state',driver.token);assert(appState.rides.some(r=>r.id===ride.id));
  // Exact route filtering including other cities, dates, reverse and inactive subscriptions.
- const create=async(from,to,day=date)=>api('/rides',driver.token,{from,to,date:day,time:'09:00',seats:3,price:600,car:'Lada',departureAt:day+'T09:00:00+05:00',estimatedDurationMinutes:120});
+ const create=async(from,to,day=date,time='09:00',price=600,seats=3)=>api('/rides',driver.token,{from,to,date:day,time,seats,price,car:'Lada',departureAt:day+'T'+time+':00+05:00',estimatedDurationMinutes:120});
  const unrelated=await create('Москва','Казань'),reverse=await create('Ижевск','Нефтекамск'),wrongDate=await create('Нефтекамск','Ижевск',new Date(Date.now()+5*86400000).toISOString().slice(0,10));
+ const tooLate=await create('Нефтекамск','Ижевск',date,'15:00',500,1),tooExpensive=await create('Нефтекамск','Ижевск',date,'08:30',601,1);
  await wait(()=>query('SELECT count(*) n FROM bot_ride_events WHERE done=0').n===0);
+ for(const item of [tooLate,tooExpensive]){
+  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=? AND identity_id=?",item.id,ident('vk',202).id).n,0);
+  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=? AND identity_id=?",item.id,ident('telegram',101).id).n,1);
+ }
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",unrelated.id).n,0);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",wrongDate.id).n,0);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",reverse.id).n,1);
+ await subscribe('vk',202,'Уфа','Нефтекамск'); // both explicit skip buttons
+ assert(query("SELECT s.id FROM bot_route_subscriptions s LEFT JOIN vk_route_subscription_filters f ON f.subscription_id=s.id WHERE s.identity_id=? AND s.origin='уфа' AND f.subscription_id IS NULL",ident('vk',202).id));
  // Shared search respects number of passengers; guest search does not create an app account.
  await hook('vk',909,'search');await chooseCity('vk',909,'Нефтекамск');await chooseCity('vk',909,'Ижевск');await hook('vk',909,date);await hook('vk',909,'2');
  assert.equal(st('vk',909).flow,'results');assert.equal(query('SELECT count(*) n FROM users').n,initialUsers);
@@ -136,6 +173,7 @@ try{
  assert.equal(query('SELECT count(*) n FROM bot_identities WHERE user_id=?',p1.user.id).n,0);
  assert.equal(query("SELECT count(*) n FROM bot_identities WHERE external_id IN ('101','202')").n,0);
  assert.equal(query('SELECT count(*) n FROM bot_route_subscriptions').n,0);
+ assert.equal(query('SELECT count(*) n FROM vk_route_subscription_filters').n,0,'unlink/erasure removes VK filters');
  assert.equal(query('PRAGMA integrity_check').integrity_check,'ok');
  assert.equal(query('PRAGMA foreign_key_check'),undefined);
  assert(captured.some(r=>r.path.includes('/telegram/')&&r.body.chat_id==='303'));

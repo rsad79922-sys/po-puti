@@ -1,5 +1,6 @@
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {fail} from './lifecycle.mjs';
+import {publicCommunityCity} from './routing.mjs';
 import {publicationConfiguration,communityPublicationTransport} from './community-publications-transport.mjs';
 const clean=value=>String(value??'').normalize('NFC').replace(/[\u0000-\u001f\u007f]+/g,' ').replace(/\s+/g,' ').replace(/@/g,'＠').replace(/\[/g,'［').replace(/\]/g,'］').trim();
 const publicUrl=(platform,target,postId,channelUrl)=>platform==='vk'?'https://vk.com/wall'+target+'_'+postId:channelUrl&&/^https:\/\/t\.me\/[A-Za-z0-9_]{5,32}$/.test(channelUrl)?channelUrl+'/'+postId:'';
@@ -28,17 +29,27 @@ export function createCommunityPublications(life,{env=process.env,privacy,descri
  function enqueue(rideId,options){
   return enqueueCommunityRide(life,rideId,env.PUBLIC_ORIGIN,options);
  }
+ function preference(rideId){return get('SELECT allowed,revision FROM vk_ride_publication_preferences WHERE ride_id=?',rideId)||{allowed:1,revision:0};}
+ function setPreference(rideId,allowed){
+  const old=preference(rideId);if(Boolean(old.allowed)===allowed)return;
+  run('INSERT INTO vk_ride_publication_preferences(ride_id,allowed,revision) VALUES(?,?,1) ON CONFLICT(ride_id) DO UPDATE SET allowed=excluded.allowed,revision=revision+1',rideId,Number(allowed));
+  run("UPDATE community_publications SET status='pending',attempts=0,next_attempt=0,updated=? WHERE ride_id=? AND platform='vk' AND status<>'sending' AND NOT(post_id IS NULL AND (status='uncertain' OR create_uncertain=1))",clock(),rideId);
+ }
  function snapshot(job){
   const reference=new URL('/',env.PUBLIC_ORIGIN);reference.searchParams.set('utm_source',job.platform);reference.searchParams.set('utm_medium','community');reference.searchParams.set('publication',job.id);reference.hash='/ride/'+encodeURIComponent(job.ride_id);
   const referenceUrl=reference.href,r=get('SELECT r.*,u.name driver_name,u.blocked_at FROM rides r JOIN users u ON u.id=r.driver_id WHERE r.id=?',job.ride_id);
-  if(!r||r.blocked_at||r.moderation_blocked||privacy.isUnavailable(r.driver_id))return {text:'⛔ Объявление недоступно.',buttons:[],referenceUrl,visibility:'unavailable',publishable:false,nextRefresh:0};
+  if(!r||(job.platform==='vk'&&!preference(job.ride_id).allowed)||r.blocked_at||r.moderation_blocked||privacy.isUnavailable(r.driver_id))return {text:'⛔ Объявление недоступно.',buttons:[],referenceUrl,visibility:'unavailable',publishable:false,nextRefresh:0};
   const p=describeRide(r),available=Math.max(0,p.seats-p.occupiedSeats),rating=life.ratingFor(r.driver_id),cancelled=!!r.cancelled,scheduled=p.phase==='scheduled',bookable=!cancelled&&scheduled&&available>0;
   const visibility=cancelled?'cancelled':!scheduled?'departed':available<1?'full':'active';
   const title=cancelled?'⛔ Поездка отменена':!scheduled?'🕒 Отправление состоялось':available<1?'🚘 Все места заняты':'🚘 Поездка «По пути»';
   const price=r.price==null?'По договорённости':r.price+' ₽ за место',stars=rating.average==null?'ещё нет оценок':Number(rating.average).toLocaleString('ru-RU',{maximumFractionDigits:2});
   let text=`${title}\n\n${clean(r.origin)} → ${clean(r.destination)}\n📅 ${r.date}, ${r.time}${r.departure_offset?' (UTC'+r.departure_offset+')':''}\n💺 Свободных мест: ${available}\n💰 ${price}\n🚙 ${clean(r.car)||'Автомобиль не указан'}\n👤 ${clean(r.driver_name)}\n⭐ Рейтинг водителя: ${stars}`;
   const label=bookable?'Забронировать место':'Подробнее о поездке';
-  if(job.platform==='vk')text+='\n\n'+label+': '+referenceUrl;
+  if(job.platform==='vk'){
+   const from=publicCommunityCity(r.origin),to=publicCommunityCity(r.destination),route=from&&to?from+' → '+to:'Маршрут указан в приложении';
+   // VK is a public wall: never export name, vehicle free text, photo, phone, pickup/dropoff, or comments.
+   text=`${title}\n\n${route}\n📅 ${r.date}, ${r.time}${r.departure_offset?' (UTC'+r.departure_offset+')':''}\n💺 Свободных мест: ${available}\n💰 ${price}\n⭐ Рейтинг водителя: ${stars}\n\n${label}: ${referenceUrl}`;
+  }
   return {text,buttons:[[{text:label,url:referenceUrl}]],referenceUrl,visibility,publishable:!cancelled&&scheduled,nextRefresh:scheduled?(p.departureAt?Date.parse(p.departureAt)+1000:clock()+60000):0};
  }
  function summary(){return {
@@ -74,6 +85,7 @@ export function createCommunityPublications(life,{env=process.env,privacy,descri
   const lock=randomUUID(),revision=get('SELECT revision FROM community_ride_revisions WHERE ride_id=?',initial.ride_id)?.revision||1;
   if(!run("UPDATE community_publications SET status='sending',lock_token=?,attempts=attempts+1,updated=? WHERE id=? AND status IN ('pending','retry')",lock,clock(),initial.id).changes)return;
   let job=get('SELECT * FROM community_publications WHERE id=?',initial.id),view;
+  const vkRevision=job.platform==='vk'?preference(job.ride_id).revision:0;
   const own=()=>get('SELECT * FROM community_publications WHERE id=? AND lock_token=?',job.id,lock);
   const reject=result=>{
    if(!own())return;
@@ -110,7 +122,7 @@ export function createCommunityPublications(life,{env=process.env,privacy,descri
    const current=own();if(!current)return;
    const latest=get('SELECT revision FROM community_ride_revisions WHERE ride_id=?',job.ride_id)?.revision||revision;
    const setting=get('SELECT * FROM community_publication_settings WHERE platform=?',job.platform);
-   const dirty=latest!==revision||!setting.enabled||setting.target!==job.target;
+   const dirty=latest!==revision||(job.platform==='vk'&&preference(job.ride_id).revision!==vkRevision)||!setting.enabled||setting.target!==job.target;
    run('UPDATE community_publications SET status=?,published_revision=?,payload_hash=?,visibility=?,remote_url=?,verified_at=?,next_refresh=?,attempts=0,last_error=\'\',next_attempt=0,lock_token=NULL,updated=? WHERE id=? AND lock_token=?',dirty?'pending':view.visibility==='unavailable'?'withdrawn':'published',revision,hash,view.visibility,publicUrl(job.platform,job.target,job.post_id,setting.public_url),unchanged?job.verified_at:clock(),view.nextRefresh,clock(),job.id,lock);
   }catch{reject({ok:false,code:'publication_worker_error',retry:true,ambiguous:!job.post_id});}
  }
@@ -122,5 +134,5 @@ export function createCommunityPublications(life,{env=process.env,privacy,descri
   timer=setInterval(kick,1000);timer.unref();kick();
  }
  async function stop(){stopped=true;if(timer)clearInterval(timer);if(inFlight)await inFlight;}
- return {enqueue,snapshot,summary,toggle,retry,start,stop,kick,configured:config};
+ return {enqueue,snapshot,summary,toggle,retry,start,stop,kick,preference,setPreference,configured:config};
 }

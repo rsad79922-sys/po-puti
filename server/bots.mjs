@@ -3,6 +3,8 @@ import {fail} from './lifecycle.mjs';
 import {botConfiguration,decodeBotUpdate,botTransport} from './bots-transport.mjs';
 import {botConversations} from './bots-conversations.mjs';
 import {botsAdmin} from './bots-admin.mjs';
+import {createVkMembership} from './vk-membership.mjs';
+import {normalizeVkRouteFilters,matchVkRouteFilters} from './vk-route-filters.mjs';
 
 export const botHash=s=>createHash('sha256').update(s).digest('hex');
 export const botDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
@@ -13,7 +15,7 @@ const equal=(a,b)=>a&&b&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buf
 export function createBots(life,{env=process.env,call,search,places,privacy,communityPublications=null,transport=botTransport({env})}={}) {
  const {get,all,run,tx,clock}=life,origin=env.PUBLIC_ORIGIN||'';
  let stopped=false,inFlight=null,timer=null,lastMaintenance=0;
- const configured=botConfiguration(env);
+ const configured=botConfiguration(env),vkMembership=createVkMembership(life,env);
  const identity=id=>get('SELECT * FROM bot_identities WHERE id=?',id);
  function actor(id,required=true) {
   const i=identity(id),u=i?.active&&i.user_id?get('SELECT * FROM users WHERE id=? AND blocked_at IS NULL',i.user_id):null;
@@ -86,12 +88,16 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   const from=String(data.from||'').trim(),to=String(data.to||'').trim(),expires=Number(data.expires);
   if(!from||from.length>100||!to||to.length>100||botCity(from)===botCity(to)||!botDay(data.dateFrom)||!botDay(data.dateTo)||data.dateFrom>data.dateTo||data.dateTo<new Date(clock()).toISOString().slice(0,10)||!Number.isSafeInteger(expires)||expires<=clock()||typeof data.reverse!=='boolean')throw fail('Проверьте маршрут, даты и срок подписки');
   if(subscriptionId&&!get('SELECT id FROM bot_route_subscriptions WHERE id=? AND identity_id=?',subscriptionId,id))throw fail('Подписка не найдена',404);
-  const subId=subscriptionId||randomUUID();
-  run('INSERT INTO bot_route_subscriptions(id,identity_id,origin,destination,reverse,date_from,date_to,expires,created) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET origin=excluded.origin,destination=excluded.destination,reverse=excluded.reverse,date_from=excluded.date_from,date_to=excluded.date_to,expires=excluded.expires,active=1',subId,id,botCity(from),botCity(to),Number(data.reverse),data.dateFrom,data.dateTo,expires,clock());
+  const subId=subscriptionId||randomUUID(),vk=identity(id).platform==='vk';
+  const filters=vk?normalizeVkRouteFilters(data):null;
+  const save=()=>run('INSERT INTO bot_route_subscriptions(id,identity_id,origin,destination,reverse,date_from,date_to,expires,created) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET origin=excluded.origin,destination=excluded.destination,reverse=excluded.reverse,date_from=excluded.date_from,date_to=excluded.date_to,expires=excluded.expires,active=1',subId,id,botCity(from),botCity(to),Number(data.reverse),data.dateFrom,data.dateTo,expires,clock());
+  if(vk)tx(()=>{save();if(filters.timeFrom===null&&filters.maxPrice===null)run('DELETE FROM vk_route_subscription_filters WHERE subscription_id=?',subId);else run('INSERT INTO vk_route_subscription_filters VALUES(?,?,?,?) ON CONFLICT(subscription_id) DO UPDATE SET time_from=excluded.time_from,time_to=excluded.time_to,max_price=excluded.max_price',subId,filters.timeFrom,filters.timeTo,filters.maxPrice);});else save();
   return subId;
  }
  function matches(i,r,eventCreated=clock()) {
-  return !!get(`SELECT 1 FROM bot_route_subscriptions s WHERE s.identity_id=? AND s.active=1 AND s.expires>? AND s.created<=? AND ? BETWEEN s.date_from AND s.date_to AND ((s.origin=? AND s.destination=?) OR (s.reverse=1 AND s.origin=? AND s.destination=?)) LIMIT 1`,i.id,clock(),eventCreated,r.date,botCity(r.origin),botCity(r.destination),botCity(r.destination),botCity(r.origin));
+  const criteria=`s.identity_id=? AND s.active=1 AND s.expires>? AND s.created<=? AND ? BETWEEN s.date_from AND s.date_to AND ((s.origin=? AND s.destination=?) OR (s.reverse=1 AND s.origin=? AND s.destination=?))`,params=[i.id,clock(),eventCreated,r.date,botCity(r.origin),botCity(r.destination),botCity(r.destination),botCity(r.origin)];
+  if(i.platform!=='vk')return !!get(`SELECT 1 FROM bot_route_subscriptions s WHERE ${criteria} LIMIT 1`,...params);
+  return all(`SELECT f.time_from,f.time_to,f.max_price FROM bot_route_subscriptions s LEFT JOIN vk_route_subscription_filters f ON f.subscription_id=s.id WHERE ${criteria}`,...params).some(f=>matchVkRouteFilters(f,r));
  }
  function campaign(user,{source='friend',rideId=null}={}) {
   if(rideId){const r=trip(rideId,user.id);if(r.driver_id!==user.id)throw fail('Поделиться объявлением может водитель',403);}
@@ -124,13 +130,14 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   const visit=randomUUID();run('INSERT INTO bot_visits VALUES(?,?,?,?)',visit,code,channel,clock());
   return {url:destination,visit};
  }
- const ctx={life,env,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
+ const ctx={life,env,vkMembership,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
  const conversation=botConversations(ctx),admin=botsAdmin({...ctx,configured,campaignLinks,transport});
  function receive(platform,data,headers) {
   if(!configured[platform])throw fail('Бот не настроен',503);
   const decoded=decodeBotUpdate(platform,data,headers,env);
   if(decoded.error)throw fail('Неверный webhook',decoded.error);
   if(decoded.confirmation!==undefined)return decoded.confirmation;
+  if(platform==='vk'&&decoded.membership){vkMembership.record(decoded);return 'ok';}
   if(decoded.ignore||!get('SELECT enabled FROM bot_settings WHERE platform=?',platform).enabled)return platform==='vk'?'ok':{ok:true};
   if(get('SELECT 1 FROM bot_inbox WHERE platform=? AND event_key=?',platform,decoded.key))return platform==='vk'?'ok':{ok:true};
   if(get("SELECT count(*) n FROM bot_inbox WHERE status IN ('pending','processing')").n>=10000)throw fail('Очередь временно заполнена',503);
@@ -232,6 +239,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   inFlight=work().catch(()=>{run("UPDATE background_state SET last_error='bots_worker_failed' WHERE name='bots'");console.error('[bots-worker] failed; inspect admin queue');}).finally(()=>{inFlight=null;});return inFlight;
  }
  function start() {
+  vkMembership.start(); // Retention also runs when bot / membership processing is disabled.
   if(timer||!configured.telegram&&!configured.vk)return;
   // VK retries use the same persistent random_id; Telegram's ambiguous deliveries need reconciliation.
   run("UPDATE bot_outbox SET status=CASE WHEN identity_id IN (SELECT id FROM bot_identities WHERE platform='vk') THEN 'retry' ELSE 'uncertain' END,last_error='worker_interrupted' WHERE status='sending'");
@@ -239,7 +247,7 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   run("UPDATE bot_inbox SET status='failed',payload='{}',last_error='worker_interrupted' WHERE status='processing'");
   timer=setInterval(kick,1000);timer.unref();
  }
- async function stop(){stopped=true;if(timer)clearInterval(timer);if(inFlight)await inFlight;}
+ async function stop(){vkMembership.stop();stopped=true;if(timer)clearInterval(timer);if(inFlight)await inFlight;}
  function api(user,path,method,data) {
   if(path==='/api/bots/link/info'&&method==='POST')return linkInfo(user,data.token);
   if(path==='/api/bots/link/prepare'&&method==='POST')return linkInfo(user,data.token,true);

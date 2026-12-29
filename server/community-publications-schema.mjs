@@ -48,3 +48,17 @@ export async function migrateCommunityPublications(db,dataDir){
   db.prepare('INSERT INTO community_publications_schema VALUES(1,?,?)').run(Date.now(),path);db.exec('COMMIT');
  }catch(error){db.exec('ROLLBACK');throw error}
 }
+
+// Separate additive migration: older Telegram workers continue to use schema v1.
+export async function migrateVkPublicationPreferences(db,dataDir){
+ if(db.prepare("SELECT 1 FROM sqlite_master WHERE name='vk_ride_publication_preferences'").get())return;
+ const folder=join(dataDir,'migration-backups');await mkdir(folder,{recursive:true,mode:0o700});
+ const path=join(folder,'before-vk-publication-preferences-'+randomUUID()+'.sqlite');await backup(db,path);await chmod(path,0o600);
+ const copy=new DatabaseSync(path,{readOnly:true});try{if(copy.prepare('PRAGMA integrity_check').get().integrity_check!=='ok')throw Error('VK preference backup integrity failed')}finally{copy.close()}
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  db.exec(`CREATE TABLE vk_ride_publication_preferences(ride_id TEXT PRIMARY KEY,allowed INTEGER NOT NULL CHECK(allowed IN (0,1)),revision INTEGER NOT NULL DEFAULT 1);
+  UPDATE community_publications SET status='pending',next_attempt=0 WHERE platform='vk' AND post_id IS NOT NULL AND status<>'sending';`);
+  db.exec('COMMIT');
+ }catch(error){db.exec('ROLLBACK');throw error}
+}

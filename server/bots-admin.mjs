@@ -14,6 +14,7 @@ export function botsAdmin(c) {
    queues:all('SELECT status,count(*) count FROM bot_outbox GROUP BY status'),
    worker:get("SELECT * FROM background_state WHERE name='bots'"),
    publications:c.communityPublications?.summary()||null,
+   vkMembership:c.vkMembership?.summary()||null,
    templates:kinds.map(kind=>({kind,body:get('SELECT body FROM bot_templates WHERE kind=?',kind)?.body||''})),
    broadcasts:all('SELECT * FROM bot_broadcasts ORDER BY created DESC LIMIT 20'),
    campaigns:all(`SELECT c.*,(SELECT count(*) FROM bot_visits v WHERE v.code=c.code) clicks,(SELECT count(*) FROM bot_identity_sources s WHERE s.code=c.code) botStarts,(SELECT count(*) FROM bot_attributions a WHERE a.code=c.code AND a.is_new=1) newUsers,(SELECT count(DISTINCT r.driver_id) FROM rides r JOIN bot_attributions a ON a.user_id=r.driver_id WHERE a.code=c.code AND r.created>=a.created) drivers,(SELECT count(*) FROM rides r JOIN bot_attributions a ON a.user_id=r.driver_id WHERE a.code=c.code AND r.created>=a.created) rides,(SELECT count(*) FROM requests q JOIN bot_attributions a ON a.user_id=q.user_id WHERE a.code=c.code AND q.created>=a.created) bookings FROM bot_campaigns c ORDER BY c.created DESC LIMIT 100`).map(x=>({...x,links:c.campaignLinks(x.code)})),
@@ -24,6 +25,10 @@ export function botsAdmin(c) {
   if(user.role!=='admin')throw fail('Нет прав администратора',403);
   const p=new URL(path,'http://localhost'),route=p.pathname;
   if(route==='/api/admin/bots/summary'&&method==='GET')return summary();
+  if(route==='/api/admin/bots/vk-membership'){
+   if(method!=='GET')throw fail('Метод не поддерживается',405);
+   return c.vkMembership.summary();
+  }
   // MAX mini-app links are separate from Telegram/VK bot subscriptions.
   // Read only existing, authenticated account links; never expose provider IDs or phone hashes.
   if(route==='/api/admin/bots/max-accounts'){
