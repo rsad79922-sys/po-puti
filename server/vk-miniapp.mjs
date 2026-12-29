@@ -2,11 +2,13 @@ import {randomBytes} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {fail} from './lifecycle.mjs';
 import {serveVkUserUi} from './vk-user-ui.mjs';
+import {createVkUserProbe} from './vk-user-probe.mjs';
 const base='/vk-miniapp/',candidateBase=base+'wall-admin/',paths=new Set([base,base+'bridge.js',base+'client.js',base+'connect',base+'status',candidateBase,candidateBase+'client.js',candidateBase+'connect',candidateBase+'status']);
 export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
  let origin='';try{const u=new URL(env.VK_MINIAPP_ORIGIN);if(u.protocol==='https:'&&u.origin===env.VK_MINIAPP_ORIGIN)origin=u.origin;}catch{}
  const appId=String(env.VK_MINIAPP_ID||''),configured=!!(oauth?.configured&&origin&&/^\d{1,20}$/.test(appId)&&appId===env.VK_OAUTH_CLIENT_ID);
  const flows=new Map(),candidateFlows=new Map(),lifetime=300000;
+ const userProbe=createVkUserProbe(env,clock);
  const diagnostic=!!(env.VK_MINIAPP_WALL_CANDIDATE_ENABLED==='true'&&oauth?.candidateConfigured?.()&&origin==='https://api.vputipoputka.ru'&&env.PUBLIC_ORIGIN==='https://vputipoputka.ru'&&appId==='54885524'&&env.VK_OAUTH_CLIENT_ID==='54973446');
  function clean(map=flows){for(const [id,expiry]of map)if(expiry<=clock())map.delete(id);}
  function page(res,candidate=false){
@@ -46,6 +48,7 @@ export function createVkMiniApp({oauth,env=process.env,clock=Date.now}={}){
    }
    throw fail('Метод не поддерживается',405);
   }
+  if(await userProbe.handle(req,res,url,{readBody,send,rate}))return true;
   if(await serveVkUserUi(req,res,url.pathname,env,rate))return true;
   if(!paths.has(url.pathname)&&url.pathname!=='/vk-connect')return false;
   if(url.pathname==='/vk-connect'){if(!configured)return false;if(req.method!=='GET')return false;res.writeHead(303,{location:'https://vk.ru/app'+appId,'cache-control':'no-store','referrer-policy':'no-referrer'});res.end();return true;}
