@@ -301,7 +301,7 @@ const vkPublicationOAuth=await createVkPublicationOAuth(life,{dataDir:DATA,onCon
  });
  const rideId=process.env.VK_OAUTH_VERIFY_RIDE_ID;if(rideId&&q('SELECT id FROM rides WHERE id=?',rideId)&&q("SELECT enabled FROM community_publication_settings WHERE platform='vk'")?.enabled)communityPublications.enqueue(rideId,{platforms:['vk']});
 }});
-const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:token=>vkPublicationOAuth.invalidate(token)})});
+const communityPublications=createCommunityPublications(life,{privacy,describeRide:publicRide,transport:communityPublicationTransport({getVkToken:process.env.VK_OAUTH_CLIENT_ID?()=>vkPublicationOAuth.hasCredential()||process.env.VK_MINIAPP_WALL_PROMOTION_ENABLED==='true'?vkPublicationOAuth.accessToken():process.env.VK_WALL_TOKEN:undefined,onVkAuthFailure:(token,code)=>vkPublicationOAuth.invalidate(token,code)})});
 const vkMiniApp=createVkMiniApp({oauth:vkPublicationOAuth});
 communityPublications.start();
 vkPublicationOAuth.start();
