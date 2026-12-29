@@ -24,7 +24,7 @@ try{
  await page.locator('[data-max-admin]').waitFor();assert.equal(await page.locator('[data-max-admin] .stat strong').first().textContent(),'2');
  assert.equal(await page.locator('[data-max-profile]').count(),2);
  const labels=await page.locator('[data-max-profile] h3').allTextContents();assert(labels.some(x=>x==='alice_max'));assert(labels.some(x=>x==='bob_max'));
- assert.equal(await page.locator('[data-max-profile]').getByText('Номер для бонусов: не подтверждён').count(),2);
+ assert.equal(await page.locator('[data-max-profile]').getByText('Участник бонусной программы MAX').count(),2);
  await page.locator('[data-v3-action="admin-refresh-max"]').click();await page.locator('[data-max-admin]').waitFor();
  assert.equal(await page.locator('[data-max-profile]').count(),2);
  await page.locator('[data-max-profile] [data-v3-action="admin-user-detail"]').first().click();await page.locator('#dialog-title').filter({hasText:'Профиль и история'}).waitFor();

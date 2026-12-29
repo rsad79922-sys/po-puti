@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import {chromium,webkit} from 'playwright';
 import {isolatedServer} from './helpers/server.mjs';
-const app=await isolatedServer();let browser;
+import {createHmac} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+const MAX='browser-max-automatic';
+const app=await isolatedServer({MAX_BOT_TOKEN:MAX,BONUS_PHONE_HMAC_KEY:'synthetic-only-'.repeat(4)});let browser;
 try{
  const engine=process.env.BROWSER_ENGINE||'chromium';
  browser=await(engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']}:{})});
+ const db=new DatabaseSync(app.dir+'/po-puti.sqlite');
+ db.prepare('UPDATE bonus_campaign SET enabled=1,end_at=?').run(Date.now()+86400000);
  const ctx=await browser.newContext({geolocation:{latitude:56.85225,longitude:53.19862,accuracy:50},permissions:['geolocation']});
  const page=await ctx.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
  const initial=await page.goto(app.base);assert.equal(initial.headers()['permissions-policy'],'camera=(), microphone=(), geolocation=(self)');
@@ -19,10 +24,21 @@ try{
  await page.goto(app.base+'/#/profile');
  await page.locator('[data-bonus-action="decline"]').waitFor();await page.locator('[data-bonus-action="decline"]').click();
  await page.waitForFunction(()=>document.querySelector('[data-bonus-panel]')?.textContent.includes('Разрешить геолокацию'));
- await page.locator('a[href="#/bonuses"]').click();
- await page.getByText('Сейчас акция выключена.').waitFor();
- assert(await page.getByText('Начислений пока нет.').isVisible());
- assert(!await page.locator('[data-bonus-action=verify]').count());
+ assert.equal(await page.locator('a[href="#/bonuses"]').count(),0);
+ const max=await browser.newPage();
+ max.on('pageerror',e=>errors.push(e.message));
+ const data=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),query_id:'test',user:JSON.stringify({id:556677,first_name:'Test'})});
+ data.sort();
+ const key=createHmac('sha256','WebAppData').update(MAX).digest();
+ data.set('hash',createHmac('sha256',key).update([...data].map(([k,v])=>k+'='+v).join('\n')).digest('hex'));
+ await max.goto(app.base+'/#'+new URLSearchParams({WebAppData:data.toString()}));
+ await max.locator('#mini-create input').check();
+ await max.locator('#mini-create button').click();
+ await max.locator('a[href="#/bonuses"]').click();
+ await max.getByText('Вы участвуете в бонусной программе MAX.',{exact:false}).waitFor();
+ assert.equal(await max.locator('[data-bonus-action="verify"]').count(),0);
+ assert.equal(db.prepare('SELECT COUNT(*) n FROM bonus_phone').get().n,0);
+ db.close();
  assert.deepEqual(errors,[]);
- console.log('BONUS_BROWSER_OK: registration, voluntary consent, city prefill, opt-out, inactive campaign, empty balance');
+ console.log('BONUS_BROWSER_OK: registration, voluntary consent, city prefill, opt-out, hidden web bonuses');
 }finally{if(browser)await browser.close();await app.stop()}

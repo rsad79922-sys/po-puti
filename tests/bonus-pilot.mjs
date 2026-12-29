@@ -4,7 +4,7 @@ import {createHmac} from 'node:crypto';
 import {migrateBonuses,createBonuses,verifyMaxContact} from '../server/bonuses.mjs';
 const db=new DatabaseSync(':memory:');
 db.exec(`PRAGMA foreign_keys=ON;
-CREATE TABLE users(id TEXT PRIMARY KEY,blocked_at INTEGER);
+CREATE TABLE users(id TEXT PRIMARY KEY,blocked_at INTEGER,name TEXT,username TEXT,created INTEGER);
 CREATE TABLE account_deletions(user_id TEXT PRIMARY KEY,deleted_at INTEGER);
 CREATE TABLE mini_accounts(provider TEXT,external TEXT,user_id TEXT);
 CREATE TABLE rides(id TEXT PRIMARY KEY,driver_id TEXT,origin TEXT,destination TEXT,date TEXT,departure_at INTEGER,estimated_arrival_at INTEGER,outcome TEXT,cancelled INTEGER,moderation_blocked INTEGER);
@@ -22,7 +22,7 @@ const b=createBonuses(life,{env});
 const actor=(id,role='user')=>({id,role});
 const admin=actor('admin','admin');
 for(const [i,id] of ['admin','driver','p1','p2','p3','outside'].entries()){
- run('INSERT INTO users VALUES(?,NULL)',id);
+ run('INSERT INTO users(id,blocked_at) VALUES(?,NULL)',id);
  run('INSERT INTO mini_accounts VALUES(?,?,?)','max',String(100+i),id);
 }
 function contact(id,phone,offset=0){const authDate=String(Math.floor(t/1000)-offset),ext=get('SELECT external FROM mini_accounts WHERE user_id=?',id).external;return {phone:'+'+phone,authDate,hash:createHmac('sha256',env.MAX_BOT_TOKEN).update('authDate='+authDate+'\nphone='+phone+'\nuserId='+ext).digest('hex'),consent:true}}
@@ -64,16 +64,13 @@ assert.match(review('future').reasons.join(),/Нет принятой брони
 assert.equal(review('r1').manual,false);
 t=arr+3600000;
 b.scan();
-assert.equal(review('r1').manual,true);
-assert.match(review('r1').reasons.join(),/Водитель не подтвердил номер.*Пассажир не подтвердил номер/);
+assert.equal(review('r1').manual,false);
 assert.equal(review('r3').manual,false);
-assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
-register('driver','79990000001');b.scan();
-assert.deepEqual(review('r1').reasons,['Пассажир не подтвердил номер']);
-assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
-register('p1','79990000002');register('p2','79990000003');
-assert.equal(review('r1').awards.length,0);
-assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,0);
+assert.equal(handle(admin,'/api/admin/bonus').participantCount,6);
+assert.equal(handle(actor('p1'),'/api/bonus').participant,true);
+assert.equal(handle(actor('p1'),'/api/bonus').verified,false);
+assert.equal(handle(admin,'/api/admin/bonus').totals.reserved,200);
+register('driver','79990000001');register('p1','79990000002');register('p2','79990000003');
 b.scan();b.scan();
 const dash=handle(admin,'/api/admin/bonus');
 assert.equal(review('r1').awards.length,2);
