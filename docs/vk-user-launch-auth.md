@@ -69,6 +69,24 @@ VK-only bearer не сохраняется в LocalStorage, SessionStorage, cook
 включением подтвердить текст оператором и проверить путь обработки отзыва.
 Проверить также конфигурацию access log внешнего reverse proxy: launch query
 не должна сохраняться в журналах. Браузерский URL очищается после загрузки.
+
+## Изолированный namespace reverse proxy VK
+
+На отдельном домене мини-приложения корневой /api/ и другие пути могут вести к
+другой службе. VK UI использует только существующий location /vk-miniapp/:
+API /vk-miniapp/api/* (точный allowlist обычных пользовательских операций),
+/vk-miniapp/styles.css, /vk-miniapp/icons/icon.svg, /vk-miniapp/uploads/*,
+ /vk-miniapp/privacy.html и /vk-miniapp/vk-publication-privacy.html.
+Общие обработчики Node используются внутри сервера, а не через внешний редирект.
+Отображение/редактирование фото использует исходные проверки media и удаления.
+Административные API, webhook, MAX bonus, обычная регистрация/логин и generic
+forward отсутствуют в allowlist. Защищённые пути требуют Bearer обычного
+пользователя с привязкой VK, не cookie; root API, Android, MAX и Telegram
+сохраняют старые URL. При выключенной VK-фиче namespace недоступен.
+Никакой замены location /api/ на выделенном домене не требуется; перед enable
+проверить фактическое направление location /vk-miniapp/ к приложению и
+отсутствие query/секретов в access logs. Никаких изменений nginx этим PR.
+
 Проверить реальную строку VK и корректную подпись/timestamp для
 Desktop, Android, iOS, iframe CSP, работу с ограниченными third-party cookies
 (отдельный bearer вместо cookie).
