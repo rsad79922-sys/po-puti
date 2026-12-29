@@ -49,6 +49,7 @@ function miniPanel(){
  <form id="mini-create" class="stack"><label class="checkbox-line"><input type="checkbox" name="terms" required> Принимаю <a href="/privacy.html" target="_blank" rel="noopener">условия обработки данных</a>${vk?' и обработку данных входа ВКонтакте, описанную выше':''}</label>
  <button class="btn btn-primary">Создать профиль через ${brand}</button></form>
  <details><summary>Уже есть профиль? Привязать его</summary>
+ ${vk?'<p class="subtle">Если вы создали профиль через MAX или Telegram без пароля, сначала войдите в этот профиль привычным способом, подтвердите почту и задайте пароль в разделе профиля. Затем вернитесь сюда. Не создавайте второй профиль вместо своего существующего.</p>':''}
  <form id="mini-link" class="stack"><label class="field">Почта или логин<input name="login" required autocomplete="username"></label>
  <label class="field">Пароль<input type="password" name="password" required autocomplete="current-password"></label>
  ${vk?'<label class="checkbox-line"><input type="checkbox" name="linkConfirmed" required> Подтверждаю привязку моего профиля ВКонтакте к этому аккаунту</label>':''}
