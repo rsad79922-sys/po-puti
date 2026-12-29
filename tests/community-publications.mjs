@@ -1,3 +1,4 @@
+import {publicCommunityCity} from '../server/routing.mjs';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {once} from 'node:events';
@@ -30,6 +31,7 @@ const fixture=http.createServer(async(req,res)=>{
  res.setHeader('content-type','application/json');res.end(JSON.stringify(platform==='telegram'?{ok:true,result}:{response:result}));
 });
 fixture.listen(0,'127.0.0.1');await once(fixture,'listening');
+assert.equal(publicCommunityCity('Агидель'),'Агидель');assert.equal(publicCommunityCity('Нефтекамск, ул. PRIVATE_ADDRESS'),'');
 const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_PUBLICATION_CHAT_ID:'-100987654',VK_WALL_TOKEN:'fixture-wall-user-token',VK_PUBLICATION_GROUP_ID:'123456',BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
 const child=spawn(process.execPath,['--import','./tests/helpers/bot-network.mjs','server/server.mjs'],{env,stdio:['ignore','pipe','pipe']});let output='',db;
 child.stderr.on('data',c=>output+=c);
@@ -92,6 +94,25 @@ try{
  await api('/admin/bots/publications/retry',admin.token,{id:unknown.id,reason},409);
  await api('/admin/bots/publications/enqueue',admin.token,{rideId:ambiguous.id,reason});
  await new Promise(r=>setTimeout(r,1200));assert.equal(posts.telegram.size,telegramCount);
+ // VK-only consent, exact owner authorization, and no free-text identifiers in a public advertisement.
+ ambiguousTelegram=false;lostVkReply=false;
+ const opt=await api('/rides',driver2.token,{from:'Нефтекамск',to:'Ижевск',date:day,time:'09:00',seats:3,price:500,car:'PRIVATE_PLATE',pickup:'PRIVATE_PICKUP',comment:'PRIVATE_COMMENT',vkPublicationAllowed:false,departureAt:day+'T09:00:00+05:00',estimatedDurationMinutes:120});
+ const optJob=platform=>get('SELECT * FROM community_publications WHERE ride_id=? AND platform=?',opt.id,platform);
+ await wait(()=>optJob('telegram')?.status==='published'&&optJob('vk')?.status==='skipped');
+ assert.equal(optJob('vk').post_id,null);
+ await api('/rides/'+opt.id+'/vk-publication',passenger.token,{allowed:true},403);
+ await api('/rides/'+opt.id+'/vk-publication',driver2.token,{allowed:true});
+ await wait(()=>optJob('vk')?.status==='published');
+ const vkId=optJob('vk').post_id,tgId=optJob('telegram').post_id;
+ assert(posts.telegram.get(tgId).text.includes('PRIVATE_PLATE'));
+ assert(posts.vk.get(vkId).text.includes('Нефтекамск → Ижевск'));
+ for(const marker of ['PRIVATE_PLATE','PRIVATE_PICKUP','PRIVATE_COMMENT','publication_driver_two'])assert(!posts.vk.get(vkId).text.includes(marker));
+ await api('/rides/'+opt.id+'/vk-publication',driver2.token,{allowed:false});
+ await wait(()=>optJob('vk')?.status==='withdrawn');
+ assert.equal(posts.vk.get(vkId).text,'⛔ Объявление недоступно.');
+ assert.equal(optJob('telegram').post_id,tgId);assert(posts.telegram.get(tgId).text.includes('PRIVATE_PLATE'));
+ await api('/rides/'+opt.id+'/vk-publication',driver2.token,{allowed:true});
+ await wait(()=>optJob('vk')?.status==='published');assert.equal(optJob('vk').post_id,vkId);
  assert.equal(get('SELECT count(*) n FROM users').n,4,'publisher never creates separate app accounts');
  assert.equal(get('PRAGMA integrity_check').integrity_check,'ok');assert.equal(get('PRAGMA foreign_key_check'),undefined);
  assert(!output.includes('[community-publications] failed'),output);

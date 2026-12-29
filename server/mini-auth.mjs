@@ -1,6 +1,8 @@
 import {createHmac,timingSafeEqual,randomBytes,randomUUID} from 'node:crypto';
+import {VK_USER_DISCLOSURE_VERSION,verifyVkUserLaunch} from './vk-user-launch.mjs';
 
 export function verifyLaunch(provider,raw,env,now){
+ if(provider==='vk')return verifyVkUserLaunch(raw,env,now);
  const token=provider==='telegram'?env.TELEGRAM_BOT_TOKEN:provider==='max'?env.MAX_BOT_TOKEN:null;
  if(!token||typeof raw!=='string'||raw.length>16384)return null;
  const fields=new URLSearchParams(raw),signature=fields.get('hash');
@@ -29,14 +31,23 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
  provider TEXT NOT NULL, external TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  PRIMARY KEY(provider,external), UNIQUE(provider,user_id));
  CREATE TABLE IF NOT EXISTS mini_used(signature TEXT PRIMARY KEY, expires INTEGER NOT NULL);`);
- return async data=>{
+ return async (data,sessionActor=null)=>{
   const {provider,action}=data;
   const launch=verifyLaunch(provider,data.initData,env,clock());
   const deny=()=>{throw fail('Откройте мини-приложение заново или войдите через сайт.',401)};
   if(!launch)deny();
   const {external,name,signature}=launch;
+  // Do not infer identity or merge profiles from VK names, group joins or email hints.
+  if(provider==='vk'&&!['check','create','link','linkCurrent'].includes(action))deny();
+  if(provider==='vk'&&action!=='check'&&data.vkDisclosureVersion!==VK_USER_DISCLOSURE_VERSION)deny();
+  if(provider==='vk'&&action==='create'&&(data.termsAccepted!==true||data.termsVersion!==policy()))deny();
   let existing;
+  if(provider==='vk'&&action==='linkCurrent'){
+   if(data.linkConfirmed!==true||sessionActor?.role!=='user')deny();
+   existing=sessionActor;
+  }
   if(action==='link'){
+   if(provider==='vk'&&data.linkConfirmed!==true)deny();
    const login=String(data.login||'').trim().toLowerCase();
    if(typeof data.password!=='string'||data.password.length>128)deny();
    existing=login.includes('@')?byEmail(login):get('SELECT * FROM users WHERE username=?',login);
@@ -66,6 +77,7 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
    if(!linked&&!chat?.user_id){
     if(get('SELECT 1 FROM mini_accounts WHERE provider=? AND user_id=?',provider,id))deny();
     run('INSERT INTO mini_accounts VALUES(?,?,?)',provider,external,id);
+    if(provider==='vk')run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',id,'vk_auth',VK_USER_DISCLOSURE_VERSION,1,clock());
    }
    run('INSERT INTO mini_used VALUES(?,?)',signature,clock()+360000);
    return user;

@@ -1,4 +1,5 @@
 import {timingSafeEqual} from 'node:crypto';
+import {vkMembershipEnabled} from './vk-membership.mjs';
 const same=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length>0&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const positive=value=>Number.isSafeInteger(Number(value))&&Number(value)>0;
 export function botConfiguration(env=process.env) {
@@ -18,6 +19,12 @@ export function decodeBotUpdate(platform,body,headers,env=process.env) {
  }
  if(!same(body.secret,env.VK_CALLBACK_SECRET)||String(body.group_id)!==String(env.VK_GROUP_ID))return {error:403};
  if(body.type==='confirmation')return {confirmation:env.VK_CONFIRMATION_CODE||''};
+ if(body.type==='group_join'||body.type==='group_leave'){
+  if(!vkMembershipEnabled(env))return {ignore:true};
+  const user=body.object?.user_id,key=body.event_id;
+  if(!positive(user)||!/^\d{1,16}$/.test(String(user))||typeof key!=='string'||!/^([\x21-\x7e]{1,150})$/.test(key))return {error:400};
+  return {membership:body.type==='group_join'?'join':'leave',key,externalId:String(user)};
+ }
  if(body.type!=='message_new')return {ignore:true};
  const m=body.object?.message;
  if(!m||!positive(m.from_id)||String(m.peer_id)!==String(m.from_id)||m.out)return {ignore:true};
