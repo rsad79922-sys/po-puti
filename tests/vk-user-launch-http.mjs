@@ -33,11 +33,12 @@ let db;
 try{
  const config=(await request(app,'public-config')).body;
  const termsVersion=config.privacy.policyVersion;
- const post=(data,token)=>request(app,'mini-auth',data,token);
+ const post=(data,token)=>request(app,'mini-auth',{vkDisclosureVersion:'vk-user-auth-v1',...data},token);
  const signed=launch(21);
  assert.deepEqual(await post(signed),{status:200,body:{chooseAccount:true}});
  assert.equal((await post({...signed,action:'create'})).status,401);
  assert.equal((await post({...signed,action:'create',termsAccepted:true,termsVersion:'old'})).status,401);
+ assert.equal((await post({...signed,action:'create',termsAccepted:true,termsVersion,vkDisclosureVersion:'old'})).status,401);
  assert.equal((await post(launch(22,{vk_app_id:'999'}))).status,401);
  assert.equal((await post(launch(22,{vk_ts:String(Math.floor(Date.now()/1000)-301)}))).status,401);
  assert.equal((await post(launch(22,{vk_ts:String(Math.floor(Date.now()/1000)+31)}))).status,401);
@@ -51,6 +52,7 @@ try{
  const user=created.body.user;
  assert.equal(user.role,'user');
  assert.equal(db.prepare("SELECT count(*) n FROM privacy_consents WHERE category='terms' AND user_id=?").get(user.id).n,1);
+ assert.equal(db.prepare("SELECT version FROM privacy_consents WHERE category='vk_auth' AND user_id=?").get(user.id).version,'vk-user-auth-v1');
  assert.equal((await post(signed)).status,401,'Replay denied');
  assert.equal((await post(launch(21))).body.user.id,user.id,'Repeat login preserves account');
  const second=launch(22);
