@@ -5,6 +5,7 @@
  * Behind an HTTPS reverse proxy; never expose this directly on the public internet.
  */
 import {createMiniAuth} from './mini-auth.mjs';
+import {vkUserUiOrigin} from './vk-user-ui.mjs';
 import {migrateBonuses,createBonuses} from './bonuses.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
@@ -128,6 +129,7 @@ const SESSION_MS=30*24*3600000;
 const allowedOrigins = new Set((process.env.APP_ORIGINS||'https://localhost,capacitor://localhost,http://localhost:8080').split(',').map(v=>v.trim()).filter(Boolean));
 const limit = new Map();
 if(PUBLIC_ORIGIN)allowedOrigins.add(PUBLIC_ORIGIN);
+if(vkUserUiOrigin())allowedOrigins.add(vkUserUiOrigin());
 let lastRateSweep=0;
 let activeHashes=0;
 async function boundedHash(password,salt){
@@ -165,7 +167,7 @@ const BOT_ACTOR=Symbol('internal bot actor'),BOT_PLATFORM=Symbol('internal bot p
 function getActor(req){if(req[BOT_ACTOR]){const user=q('SELECT * FROM users WHERE id=? AND blocked_at IS NULL',req[BOT_ACTOR]);return user&&!privacy.isUnavailable(user.id)?user:null;}const token=requestToken(req);if(!token)return null;const actor=q('SELECT u.* FROM users u INNER JOIN sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires>? AND u.blocked_at IS NULL',sha(token),now());return actor&&!privacy.isUnavailable(actor.id)?actor:null;}
 function requireActor(req){const actor=getActor(req);if(!actor)throw jsonError('Необходим вход в аккаунт',401);return actor;}
 function requireAdmin(actor){if(actor.role!=='admin')throw jsonError('Нет прав администратора',403)}
-function loggedIn(actor,req,res){const token=crypto.randomBytes(32).toString('base64url');run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)',sha(token),actor.id,now()+SESSION_MS);const cookie=req.headers['x-po-puti-session']==='cookie';if(cookie)res.setHeader('set-cookie',sessionCookie(token));const referral=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('poputi_ref='))?.slice(11);if(referral)bots.attribute(actor.id,null,referral);return {...(cookie?{}:{token}),user:{id:actor.id,username:actor.username,role:actor.role}}}
+function loggedIn(actor,req,res,ttl=SESSION_MS){const token=crypto.randomBytes(32).toString('base64url');run('INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)',sha(token),actor.id,now()+ttl);const cookie=req.headers['x-po-puti-session']==='cookie';if(cookie)res.setHeader('set-cookie',sessionCookie(token));const referral=(req.headers.cookie||'').split(';').map(v=>v.trim()).find(v=>v.startsWith('poputi_ref='))?.slice(11);if(referral)bots.attribute(actor.id,null,referral);return {...(cookie?{}:{token}),user:{id:actor.id,username:actor.username,role:actor.role}}}
 function rideById(id){const ride=q('SELECT * FROM rides WHERE id=?',id);if(!ride)throw jsonError('Поездка не найдена',404);return ride}
 function confirmed(rideId,id1,id2){const ride=q('SELECT driver_id FROM rides WHERE id=?',rideId);return Boolean(ride&&((ride.driver_id===id1 && q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id2))||(ride.driver_id===id2&&q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id1))));}
 const publicPhoto=value=>typeof value==='string'&&/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(value)?value:'';
@@ -312,8 +314,10 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired};
  if(path==='/api/mini-auth'&&method==='POST'){
    checkRate('mini:'+clientIp(req));
-   const user=await miniAuth(data,data?.provider==='vk'&&data.action==='linkCurrent'?requireActor(req):null);
-   return user?loggedIn(user,req,res):{chooseAccount:true};
+   const vkUser=data?.provider==='vk';
+   if(vkUser&&req.headers['x-po-puti-session']==='cookie')throw jsonError('Вход ВКонтакте использует отдельную сессию',400);
+   const user=await miniAuth(data,vkUser&&data.action==='linkCurrent'?requireActor(req):null);
+   return user?loggedIn(user,req,res,vkUser?8*3600000:SESSION_MS):{chooseAccount:true};
  }
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
