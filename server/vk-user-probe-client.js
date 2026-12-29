@@ -28,5 +28,8 @@
    }catch{result.textContent='Запуск не подтверждён. Закройте мини-приложение и откройте снова.'}
    finally{query=''}
   },{once:true});
+  // The operator requested a read-only launch diagnostic without further manual steps.
+  // This checks the signed launch only; no consent, session, or user record is created.
+  button.click();
  }catch{query='';result.textContent='Подписанные параметры не получены. Откройте мини-приложение непосредственно из ВКонтакте.'}
 })();
