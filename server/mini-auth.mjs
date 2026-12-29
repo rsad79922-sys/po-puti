@@ -1,5 +1,5 @@
 import {createHmac,timingSafeEqual,randomBytes,randomUUID} from 'node:crypto';
-import {verifyVkUserLaunch} from './vk-user-launch.mjs';
+import {VK_USER_DISCLOSURE_VERSION,verifyVkUserLaunch} from './vk-user-launch.mjs';
 
 export function verifyLaunch(provider,raw,env,now){
  if(provider==='vk')return verifyVkUserLaunch(raw,env,now);
@@ -39,6 +39,7 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
   const {external,name,signature}=launch;
   // Do not infer identity or merge profiles from VK names, group joins or email hints.
   if(provider==='vk'&&!['check','create','link','linkCurrent'].includes(action))deny();
+  if(provider==='vk'&&action!=='check'&&data.vkDisclosureVersion!==VK_USER_DISCLOSURE_VERSION)deny();
   if(provider==='vk'&&action==='create'&&(data.termsAccepted!==true||data.termsVersion!==policy()))deny();
   let existing;
   if(provider==='vk'&&action==='linkCurrent'){
@@ -76,6 +77,7 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
    if(!linked&&!chat?.user_id){
     if(get('SELECT 1 FROM mini_accounts WHERE provider=? AND user_id=?',provider,id))deny();
     run('INSERT INTO mini_accounts VALUES(?,?,?)',provider,external,id);
+    if(provider==='vk')run('INSERT INTO privacy_consents VALUES(?,?,?,?,?) ON CONFLICT(user_id,category) DO UPDATE SET version=excluded.version,granted=excluded.granted,updated_at=excluded.updated_at',id,'vk_auth',VK_USER_DISCLOSURE_VERSION,1,clock());
    }
    run('INSERT INTO mini_used VALUES(?,?)',signature,clock()+360000);
    return user;
