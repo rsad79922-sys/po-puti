@@ -2,6 +2,7 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 
 // Dedicated user-authentication key, never the publication OAuth or group key.
 export const VK_USER_APP_ID='54885524';
+export const VK_USER_DISCLOSURE_VERSION='vk-user-auth-v1';
 export function verifyVkUserLaunch(raw,env=process.env,now=Date.now()){
  const secret=env.VK_MINIAPP_USER_SECRET;
  if(env.VK_MINIAPP_USER_AUTH_ENABLED!=='true'||typeof secret!=='string'||!secret.trim()||
