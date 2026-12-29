@@ -5,6 +5,14 @@ document.addEventListener('submit',async event=>{
  if(button.disabled)return;button.disabled=true;
  try{
   const values=new FormData(form),main=document.querySelector('main');
+  if(form.dataset.action==='probe'){
+   const response=await fetch('/vkid-web/probe/start',{method:'POST',credentials:'same-origin',cache:'no-store',referrerPolicy:'no-referrer',
+    headers:{'content-type':'application/json','x-po-puti-session':'cookie'},body:JSON.stringify({confirmed:values.get('confirm')==='on'})});
+   const result=await response.json();if(!response.ok)throw Error(result.error||'Проверка не началась');
+   const target=new URL(result.authorizationUrl);
+   if(target.origin!=='https://id.vk.com'||target.pathname!=='/authorize')throw Error('Неверный адрес VK ID');
+   location.assign(target.href);return;
+  }
   const response=await fetch('/vkid-web/finish',{method:'POST',credentials:'same-origin',cache:'no-store',referrerPolicy:'no-referrer',
    headers:{'content-type':'application/json','x-po-puti-session':'cookie'},
    body:JSON.stringify({action:form.dataset.action,consent:values.get('consent')==='on',termsAccepted:values.get('terms')==='on',termsVersion:main.dataset.policy,disclosureVersion:main.dataset.disclosure,login:values.get('login'),password:values.get('password')})});

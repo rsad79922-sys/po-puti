@@ -6,7 +6,7 @@ import {createVkIdWeb} from '../server/vkid-web.mjs';
 import {isolatedServer} from './helpers/server.mjs';
 
 const origin='https://vkid-web-synthetic.example',callback=origin+'/vkid-web/callback',
- env={PUBLIC_ORIGIN:origin,VKID_WEB_AUTH_ENABLED:'true',VKID_WEB_CLIENT_ID:'54973446',VKID_WEB_REDIRECT_URI:callback,
+ env={PUBLIC_ORIGIN:origin,VKID_WEB_AUTH_ENABLED:'true',VKID_WEB_AUTH_VISIBLE:'true',VKID_WEB_CLIENT_ID:'54973446',VKID_WEB_REDIRECT_URI:callback,
  VK_OAUTH_CLIENT_ID:'54973446',VKID_WEB_ALLOW_SHARED_CLIENT:'true'};
 let app=await isolatedServer({...env,VKID_WEB_AUTH_ENABLED:''});
 try{
@@ -17,6 +17,17 @@ app=await isolatedServer({...env,VKID_WEB_ALLOW_SHARED_CLIENT:''});
 try{
  const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert(!config.vkidWeb,'reuse must be explicit');
  assert.equal((await fetch(app.base+'/vkid-web/start',{redirect:'manual'})).status,404);
+}finally{await app.stop()}
+app=await isolatedServer({...env,VKID_WEB_AUTH_VISIBLE:''});
+try{
+ const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert(!config.vkidWeb,'enabled but hidden');
+ assert.equal((await fetch(app.base+'/vkid-web/start',{redirect:'manual'})).status,404);
+}finally{await app.stop()}
+app=await isolatedServer({...env,VKID_WEB_AUTH_VISIBLE:'',VKID_WEB_PROBE_ENABLED:'true',VKID_WEB_USE_REGISTERED_CALLBACK:'true',VKID_WEB_REDIRECT_URI:origin+'/api/bots/vk/oauth/callback'});
+try{
+ const config=await(await fetch(app.base+'/api/email-auth/config')).json();assert(!config.vkidWeb);
+ assert.equal((await fetch(app.base+'/vkid-web/probe')).status,404,'diagnostic requires existing administrator');
+ assert.equal((await fetch(app.base+'/api/bots/vk/oauth/callback?state=vkid_web_malformed',{redirect:'manual'})).status,401,'real dispatcher catches marked shared callback');
 }finally{await app.stop()}
 app=await isolatedServer(env);
 try{
@@ -74,13 +85,13 @@ const server=createServer(async(req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 const base='http://127.0.0.1:'+server.address().port;
-const cookie=r=>r.headers.getSetCookie().find(v=>v.startsWith('poputi_vkid_flow_v1='))?.split(';')[0];
+const cookie=r=>r.headers.getSetCookie().find(v=>/^poputi_vkid_(?:oauth|complete)_v2=[\w-]{43};/.test(v))?.split(';')[0];
 async function start(){
  const r=await fetch(base+'/vkid-web/start',{redirect:'manual'});assert.equal(r.status,303);
  const url=new URL(r.headers.get('location'));assert.equal(url.origin,'https://id.vk.com');assert.equal(url.pathname,'/authorize');
  const q=url.searchParams;assert.equal(q.get('scope'),'vkid.personal_info');assert.equal(q.get('response_type'),'code');assert.equal(q.get('code_challenge_method'),'S256');
  expectedChallenge=q.get('code_challenge');expectedState=q.get('state');
- assert.equal(expectedChallenge.length,43);assert.equal(expectedState.length,43);
+ assert.equal(expectedChallenge.length,43);assert.match(expectedState,/^vkid_web_[\w-]{43}$/);
  assert.match(r.headers.getSetCookie()[0],/HttpOnly; Secure; SameSite=Lax/);
  return {cookie:cookie(r),state:expectedState};
 }

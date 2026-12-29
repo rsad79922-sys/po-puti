@@ -317,7 +317,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
  const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
- if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.configured?{vkidWeb:true}:{})};
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.visible?{vkidWeb:true}:{})};
  if(path==='/api/mini-auth'&&method==='POST'){
    checkRate('mini:'+clientIp(req));
    const vkUser=data?.provider==='vk';
