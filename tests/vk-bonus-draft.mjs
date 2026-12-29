@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {migrateVkBonusDraft,createVkBonusDraft} from '../server/vk-bonus-draft.mjs';
+const db=new DatabaseSync(':memory:');
+db.exec(`CREATE TABLE users(id TEXT PRIMARY KEY,blocked_at INTEGER);
+CREATE TABLE account_deletions(user_id TEXT PRIMARY KEY);
+CREATE TABLE mini_accounts(provider TEXT,external TEXT,user_id TEXT);
+CREATE TABLE rides(id TEXT PRIMARY KEY,driver_id TEXT,origin TEXT,destination TEXT,date TEXT,departure_at INTEGER,estimated_arrival_at INTEGER,outcome TEXT,cancelled INTEGER,moderation_blocked INTEGER);
+CREATE TABLE requests(ride_id TEXT,user_id TEXT,status TEXT,expired_at INTEGER);
+CREATE TABLE ride_confirmations(ride_id TEXT,user_id TEXT,answer TEXT);
+CREATE TABLE reports(ride_id TEXT,category TEXT,status TEXT);
+CREATE TABLE audit(actor TEXT,action TEXT,reason TEXT);
+CREATE TABLE bonus_awards(id INTEGER PRIMARY KEY);INSERT INTO bonus_awards VALUES(42);
+CREATE TABLE bonus_campaign(id INTEGER PRIMARY KEY,enabled INTEGER);INSERT INTO bonus_campaign VALUES(1,1);`);
+const get=(s,...a)=>db.prepare(s).get(...a),run=(s,...a)=>db.prepare(s).run(...a),all=(s,...a)=>db.prepare(s).all(...a);
+const tx=fn=>{db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(err){db.exec('ROLLBACK');throw err}};
+const t=Date.parse('2026-12-29T04:00:00Z');
+const life={get,run,all,tx,clock:()=>t,audit:(actor,entity,id,action,before,after,reason)=>run('INSERT INTO audit VALUES(?,?,?)',actor.id,action,reason)};
+migrateVkBonusDraft(db);migrateVkBonusDraft(db);
+const b=createVkBonusDraft(life),admin={id:'admin',role:'admin'},path='/api/admin/vk-bonus-draft',api=(m='GET',d={})=>b.handle(admin,path,m,d);
+const initial=api();
+assert.equal(initial.draft.active,false);assert.equal(initial.draft.status,'draft');assert.equal(initial.draft.budget,0);
+assert.throws(()=>b.handle({role:'user'},path,'GET',{}),/прав/);
+assert.throws(()=>b.handle(admin,path+'/enable','POST',{}),/найдено/);
+const draft={driver:100,passenger:100,budget:400,userCap:200,driverCap:200,startDate:'2026-12-25',endDate:'2026-12-29',routes:[['Уфа','Нефтекамск']],reason:'Синтетический тест'};
+for(const invalid of [{...draft,enabled:true},{...draft,driver:-1},{...draft,driver:'100'},{...draft,driverCap:300},{...draft,endDate:'2027-12-31'},{...draft,startDate:'2026-02-31'},{...draft,routes:[['Уфа','Уфа']]},{...draft,routes:[['Уфа','Нефтекамск'],['нефтекамск','уфа']]},{...draft,reason:''}])assert.throws(()=>api('POST',invalid));
+for(const [id,provider] of [['d','vk'],['p1','vk'],['p2','vk'],['p3','vk'],['p4','vk'],['p5','max'],['p6','vk'],['p7','vk'],['p8','vk'],['p9','vk'],['p10','vk']]){
+ run('INSERT INTO users VALUES(?,NULL)',id);run('INSERT INTO mini_accounts VALUES(?,?,?)',provider,'external-'+id,id);
+}
+run("UPDATE users SET blocked_at=1 WHERE id='p6'");
+run("INSERT INTO account_deletions VALUES('p7')");
+function trip(id,passenger,day=26,options={}){
+ const dep=Date.parse('2026-12-'+day+'T02:00:00Z')+(options.offset||0);
+ run('INSERT INTO rides VALUES(?,?,?,?,?,?,?,?,?,?)',id,'d',options.origin||'Нефтекамск',options.destination||'Уфа','2026-12-'+day,dep,options.future?t+1:dep+3600000,options.outcome||'completed',options.cancelled||0,options.moderation||0);
+ run('INSERT INTO requests VALUES(?,?,?,?)',id,passenger,options.status||'accepted',options.expired?1:null);
+ run("INSERT INTO ride_confirmations VALUES(?,?,'yes')",id,'d');
+ run('INSERT INTO ride_confirmations VALUES(?,?,?)',id,passenger,options.answer||'yes');
+ if(options.dispute)run("INSERT INTO reports VALUES(?,'ride_fact','open')",id);
+}
+trip('a','p1');trip('b','p2');trip('c','p3');trip('repeat','p1',27);trip('wrong','p4',26,{destination:'Москва'});trip('nonvk','p5');trip('blocked','p6');trip('deleted','p7');trip('dispute','p8',26,{dispute:true});trip('future','p9',29,{future:true});trip('no','p10',26,{answer:'no'});
+const first=api('POST',draft);
+assert.equal(first.draft.active,false);assert.equal(first.preview.linkedVkAccounts,8);assert.equal(first.preview.matchingPairs,3);assert.equal(first.preview.plannedDriverRewards,2);assert.equal(first.preview.plannedPassengerRewards,2);assert.equal(first.preview.estimatedRubles,400);assert.equal(first.preview.actualAwardedRubles,0);
+assert.equal(first.preview.limitedPairs,1);
+assert.deepEqual(api().preview,first.preview);
+assert.equal(get('SELECT count(*) n FROM audit').n,1);
+assert.deepEqual(all('SELECT * FROM bonus_awards').map(r=>r.id),[42]);assert.equal(get('SELECT enabled FROM bonus_campaign WHERE id=1').enabled,1);
+assert(!JSON.stringify(first).includes('external-'));
+assert.equal(get("SELECT count(*) n FROM sqlite_master WHERE name LIKE 'vk_bonus%'").n,1);
+db.close();
+console.log('VK_BONUS_DRAFT_OK: only admin, no activation, separate draft, matched first completed VK rides, budgets, no sensitive IDs or MAX mutation');

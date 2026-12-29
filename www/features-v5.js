@@ -300,3 +300,42 @@ document.addEventListener('click',async e=>{
 // Keep the single ride URL inside the announcement text. Native share targets
 // may append ShareData.url to ShareData.text when both are supplied.
 document.addEventListener('click',async e=>{const el=e.target.closest('[data-share-bot-ride]');if(!el)return;try{const d=await api('/bots/invite','POST',{rideId:el.dataset.shareBotRide});const r=db.rides.find(r=>r.id===el.dataset.shareBotRide);const text=`${r.from} → ${r.to}\n${r.date}, ${r.time}\nСвободных мест: ${seatsLeft(r)}. ${money(r.price)} за место.\n${d.links.app}`;if(navigator.share){await navigator.share({text})}else showModal('Объявление для группы',`<p style="white-space:pre-wrap">${safe(text)}</p><p>Размещайте в стороннем сообществе с согласия его администрации.</p>`,'')}catch(error){if(error.name!=='AbortError')toast(error.message)}});
+
+// VK campaign planning: visible only to the ordinary web admin, never to app users.
+function vkBonusDraftMarkup(result){
+ if(!result)return '';
+ const {draft:d,preview:p}=result;
+ const amounts=[['driver','Водителю, ₽'],['passenger','Пассажиру, ₽'],['budget','Общий бюджет, ₽'],['userCap','Лимит на пользователя, ₽'],['driverCap','Лимит водителя, ₽']];
+ return `<section class="section-card" data-vk-bonus-draft><h2>Бонусная программа ВКонтакте: только черновик</h2>
+ <p class="warning">Выключена. Настройки не начисляют деньги, не создают обязательств и не обещают бонусы пользователям. Включение недоступно.</p>
+ <form id="vk-bonus-draft-form" class="stack">
+ ${amounts.map(([name,label])=>`<label class="field">${label}<input required type="number" min="0" max="10000000" step="1" name="${name}" value="${safe(d[name])}"></label>`).join('')}
+ <label class="field">Начало периода (UTC)<input type="date" name="startDate" value="${safe(d.startDate)}"></label>
+ <label class="field">Конец периода включительно (UTC)<input type="date" name="endDate" value="${safe(d.endDate)}"></label>
+ <label class="field">Маршруты в обе стороны, по одному «Город → Город» на строку<textarea name="routes" rows="5" maxlength="10000">${safe(d.routes.map(r=>r.join(' → ')).join('\n'))}</textarea></label>
+ <label class="field">Основание изменения проекта<textarea name="reason" required maxlength="1000"></textarea></label>
+ <button type="submit" class="btn btn-primary">Сохранить черновик и пересчитать</button></form>
+ <button class="btn btn-ghost" data-vk-bonus-refresh>Обновить оценку</button>
+ <h3>Оценка на текущих данных (не начисления)</h3><dl class="admin-summary">
+ <dt>Верифицированных привязок ВКонтакте</dt><dd>${safe(p.linkedVkAccounts)}</dd>
+ <dt>Подходящих пар водитель–пассажир</dt><dd>${safe(p.matchingPairs)}</dd>
+ <dt>Расчётное количество бонусов водителям</dt><dd>${safe(p.plannedDriverRewards)}</dd>
+ <dt>Расчётное количество бонусов пассажирам</dt><dd>${safe(p.plannedPassengerRewards)}</dd>
+ <dt>Расчётная сумма, ₽</dt><dd>${safe(p.estimatedRubles)}</dd>
+ <dt>Пар, ограниченных лимитами</dt><dd>${safe(p.limitedPairs)}</dd>
+ <dt>Фактические начисления, ₽</dt><dd>0</dd></dl>
+ <p class="subtle">У обоих участников должна быть проверенная привязка ВКонтакте, а поездка — завершена, подтверждена обоими и без открытого спора. Учитывается первая подтверждённая поездка пассажира, маршрут в обе стороны и лимиты. Это предварительная оценка без начислений; нет исторических данных о времени привязки и проверки против мошенничества.</p>
+ ${p.truncated?'<p class="warning">Оценка неполная: достигнут предел 10 000 пар.</p>':''}</section>`;
+}
+document.addEventListener('submit',async e=>{
+ const form=e.target;if(form.id!=='vk-bonus-draft-form')return;e.preventDefault();
+ if(me()?.role!=='admin'||nativePlatform()||insideTelegramMiniApp||insideMax||miniLaunch)return;
+ const token=accessToken,state=v3Admin,button=form.querySelector('button[type="submit"]'),data=Object.fromEntries(new FormData(form));
+ for(const k of ['driver','passenger','budget','userCap','driverCap'])data[k]=Number(data[k]);
+ data.routes=data.routes.split('\n').map(s=>s.trim()).filter(Boolean).map(s=>s.split('→').map(v=>v.trim()));
+ button.disabled=true;
+ try{const updated=await api('/admin/vk-bonus-draft','POST',data);if(token!==accessToken||v3Admin!==state)return;v3Admin.data=updated;render();toast('Черновик сохранён. Начисления выключены.')}
+ catch(err){if(token===accessToken&&v3Admin===state)toast(err.message)}
+ finally{button.disabled=false}
+});
+document.addEventListener('click',e=>{if(!e.target.closest('[data-vk-bonus-refresh]')||me()?.role!=='admin')return;v3Admin.key='';loadAdminV3();});

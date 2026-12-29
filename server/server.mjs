@@ -6,6 +6,7 @@
  */
 import {createMiniAuth} from './mini-auth.mjs';
 import {migrateBonuses,createBonuses} from './bonuses.mjs';
+import {migrateVkBonusDraft,createVkBonusDraft} from './vk-bonus-draft.mjs';
 import http from 'node:http';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -80,6 +81,8 @@ const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
 migrateBonuses(database);
 const bonuses=createBonuses(life);
+migrateVkBonusDraft(database);
+const vkBonusDraft=createVkBonusDraft(life);
 const handleAdmin=adminApi(life);
 const wanted=passengerWanted(database,life);
 const busCache=prepareTimetableCache(new DatabaseSync(':memory:'));
@@ -341,6 +344,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  life.tick();
  const params=new URL(req.url,'http://localhost').searchParams;
  if(path.startsWith('/api/admin/')){requireAdmin(actor);const verified=q('SELECT verified_at FROM session_mfa WHERE token_hash=?',sha(requestToken(req)))?.verified_at;if((mfa.required()||mfa.get(actor.id)?.enabled)&&path!=='/api/admin/mfa/enroll'&&path!=='/api/admin/mfa/verify'&&(!verified||now()-verified>8*3600000))throw jsonError('Требуется подтверждение MFA',403);}
+ if(path==='/api/admin/vk-bonus-draft'){if(method==='POST')checkRate('vk-bonus-draft:'+actor.id);return vkBonusDraft.handle(actor,path,method,data);}
  if(path==='/api/bonus'||path.startsWith('/api/bonus/')||path==='/api/admin/bonus'||path.startsWith('/api/admin/bonus/')){if(method==='POST')checkRate('bonus:'+actor.id);return bonuses.handle(actor,path,method,data);}
  if(path.startsWith('/api/bots/')||path.startsWith('/api/admin/bots/')){if(method==='POST')checkRate('bots-api:'+actor.id);return bots.api(actor,path.startsWith('/api/admin/bots/')?req.url:path,method,data);}
  if(path==='/api/admin/v5/external'&&method==='GET')return {timetables:buses.status(),providers:rows('SELECT * FROM external_provider_state'),dueJobs:q('SELECT COUNT(*) n FROM lifecycle_due WHERE next_run_at<=?',now()).n};
