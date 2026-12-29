@@ -29,7 +29,7 @@ import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
 import {migrateBots} from './bots-schema.mjs';
 import {createBots} from './bots.mjs';
-import {migrateCommunityPublications} from './community-publications-schema.mjs';
+import {migrateCommunityPublications,migrateVkPublicationPreferences} from './community-publications-schema.mjs';
 import {createCommunityPublications} from './community-publications.mjs';
 import {communityPublicationTransport} from './community-publications-transport.mjs';
 import {createVkMiniApp} from './vk-miniapp.mjs';
@@ -75,6 +75,7 @@ migrateEmail(database);
 const privacy=await accountPrivacy(database,DATA);
 await migrateBots(database,DATA);
 await migrateCommunityPublications(database,DATA);
+await migrateVkPublicationPreferences(database,DATA);
 const roadRouter=routing(database);
 const pushTransport=createPush();
 const life=lifecycle(database,{pushAvailable:pushTransport.available});
@@ -169,7 +170,7 @@ function loggedIn(actor,req,res){const token=crypto.randomBytes(32).toString('ba
 function rideById(id){const ride=q('SELECT * FROM rides WHERE id=?',id);if(!ride)throw jsonError('Поездка не найдена',404);return ride}
 function confirmed(rideId,id1,id2){const ride=q('SELECT driver_id FROM rides WHERE id=?',rideId);return Boolean(ride&&((ride.driver_id===id1 && q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id2))||(ride.driver_id===id2&&q("SELECT id FROM requests WHERE ride_id=? AND user_id=? AND status='accepted'",rideId,id1))));}
 const publicPhoto=value=>typeof value==='string'&&/^\/uploads\/[a-f0-9]{32}\.(?:jpg|png|webp)$/.test(value)?value:'';
-function publicRide(r){return {...life.describe(r),statusLabel:life.statusLabel(r),departureTimeZone:r.departure_timezone,destinationTimeZone:r.destination_timezone,routeDistanceM:r.route_distance_m,routeCalculatedAt:r.route_calculated_at,routePoints:JSON.parse(r.route_points_json||'[]'),id:r.id,driverId:r.driver_id,from:r.origin,to:r.destination,date:r.date,time:r.time,seats:r.seats,price:r.price,car:r.car,pickup:r.pickup,dropoff:r.dropoff,luggage:r.luggage,comment:r.comment,photo:publicPhoto(r.photo),seriesId:r.series_id||null,occupiedSeats:r.occupied_seats??q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n,cancelled:!!r.cancelled};}
+function publicRide(r){return {...life.describe(r),vkPublicationAllowed:q('SELECT allowed FROM vk_ride_publication_preferences WHERE ride_id=?',r.id)?.allowed!==0,statusLabel:life.statusLabel(r),departureTimeZone:r.departure_timezone,destinationTimeZone:r.destination_timezone,routeDistanceM:r.route_distance_m,routeCalculatedAt:r.route_calculated_at,routePoints:JSON.parse(r.route_points_json||'[]'),id:r.id,driverId:r.driver_id,from:r.origin,to:r.destination,date:r.date,time:r.time,seats:r.seats,price:r.price,car:r.car,pickup:r.pickup,dropoff:r.dropoff,luggage:r.luggage,comment:r.comment,photo:publicPhoto(r.photo),seriesId:r.series_id||null,occupiedSeats:r.occupied_seats??q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",r.id).n,cancelled:!!r.cancelled};}
 function checkedPhoto(value, maxBytes){
  if(value===undefined||value===null||value==='')return '';
  if(typeof value!=='string'||value.length>Math.ceil(maxBytes*4/3)+80)throw jsonError('Слишком большое фото',413);
@@ -400,6 +401,7 @@ async function handleApi(req,res,path,data){const method=req.method;
    run('UPDATE users SET name=?,car=?,phone=?,photo=? WHERE id=?',name,car,phone,photo,actor.id);return {ok:true};
  }
  if((path==='/api/rides'||path==='/api/series')&&method==='POST'){
+   if(data.vkPublicationAllowed!==undefined&&typeof data.vkPublicationAllowed!=='boolean')throw jsonError('Неверная настройка публикации ВКонтакте');
    const retryKey=clean(data.clientKey,80);if(retryKey&&/^[a-zA-Z0-9_-]{10,80}$/.test(retryKey)){const old=q('SELECT ride_id FROM ride_operations WHERE user_id=? AND client_key=?',actor.id,retryKey);if(old)return {id:old.ride_id,repeated:true};}
    const routePlan=roadRouter.prepare(actor,data);const timing=routePlan?null:life.addTiming(data);
    const from=clean(data.from,100),to=clean(data.to,100),date=clean(data.date,10),time=clean(data.time,5),car=clean(data.car,90);
@@ -410,12 +412,12 @@ async function handleApi(req,res,path,data){const method=req.method;
    const key=clean(data.clientKey,80);if(key&&!/^[a-zA-Z0-9_-]{10,80}$/.test(key))throw jsonError('Неверный идентификатор операции');
    if(key){const prev=q('SELECT ride_id FROM ride_operations WHERE user_id=? AND client_key=?',actor.id,key);if(prev)return {id:prev.ride_id,repeated:true};}
    const photo=await storePhoto(data.photo,120000,actor.id);
-   if(path==='/api/series')return series.create(actor,data,(date,plan,seriesId)=>{const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created,series_id,service_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,now(),seriesId,date);roadRouter.attach(id,actor,plan);return id});
+   if(path==='/api/series')return series.create(actor,data,(date,plan,seriesId)=>{const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created,series_id,service_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,now(),seriesId,date);roadRouter.attach(id,actor,plan);if(data.vkPublicationAllowed===false)communityPublications.setPreference(id,false);return id});
    return transaction(()=>{
    if(q('SELECT blocked_at FROM users WHERE id=?',actor.id)?.blocked_at)throw jsonError('Аккаунт заблокирован',403);
    // File writes yield the event loop: another request may have committed this key.
    if(key){const prev=q('SELECT ride_id FROM ride_operations WHERE user_id=? AND client_key=?',actor.id,key);if(prev)return {id:prev.ride_id,repeated:true};}
-   if(timing)life.addTiming(data);if(routePlan)roadRouter.prepare(actor,data);const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,0,now());life.attachTiming(id,timing);roadRouter.attach(id,actor,routePlan);if(key)run('INSERT INTO ride_operations VALUES(?,?,?)',actor.id,key,id);if(req[BOT_PLATFORM])run('INSERT INTO bot_operations VALUES(?,?,?,?)','ride',id,req[BOT_PLATFORM],now());return {id};});
+   if(timing)life.addTiming(data);if(routePlan)roadRouter.prepare(actor,data);const id=uid();run('INSERT INTO rides(id,driver_id,origin,destination,date,time,seats,price,car,pickup,dropoff,luggage,comment,photo,cancelled,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',id,actor.id,from,to,date,time,seats,price,car,clean(data.pickup,150),clean(data.dropoff,150),clean(data.luggage,60),clean(data.comment,550),photo,0,now());life.attachTiming(id,timing);roadRouter.attach(id,actor,routePlan);if(data.vkPublicationAllowed===false)communityPublications.setPreference(id,false);if(key)run('INSERT INTO ride_operations VALUES(?,?,?)',actor.id,key,id);if(req[BOT_PLATFORM])run('INSERT INTO bot_operations VALUES(?,?,?,?)','ride',id,req[BOT_PLATFORM],now());return {id};});
  }
  if(path==='/api/requests'&&method==='POST'){
    const seats=Number(data.seats??1);if(!Number.isInteger(seats)||seats<1||seats>7)throw jsonError('Количество пассажиров: от 1 до 7');
@@ -423,6 +425,13 @@ async function handleApi(req,res,path,data){const method=req.method;
    return transaction(()=>{if(q('SELECT id FROM requests WHERE ride_id=? AND user_id=?',ride.id,actor.id))throw jsonError('Вы уже отправили заявку на поездку',409);
      const occupied=q("SELECT COALESCE(SUM(seats),0) n FROM requests WHERE ride_id=? AND status='accepted'",ride.id).n;if(occupied+seats>ride.seats)throw jsonError('Свободных мест больше нет',409);
      const id=uid();run('INSERT INTO requests(id,ride_id,user_id,status,created,seats) VALUES(?,?,?,?,?,?)',id,ride.id,actor.id,'pending',now(),seats);if(req[BOT_PLATFORM])run('INSERT INTO bot_operations VALUES(?,?,?,?)','booking',id,req[BOT_PLATFORM],now());notify(ride.driver_id,'Новая заявка',`${actor.name} (${seats} мест) хочет поехать: ${ride.origin} → ${ride.destination}`,ride.id,'booking_created');return {id};});
+ }
+ const vkPublicationEdit=path.match(/^\/api\/rides\/([^/]+)\/vk-publication$/);
+ if(vkPublicationEdit&&method==='POST'){
+  checkRate('vk-publication:'+actor.id);const ride=rideById(vkPublicationEdit[1]);
+  if(ride.driver_id!==actor.id)throw jsonError('Настройка доступна только водителю',403);
+  if(typeof data.allowed!=='boolean')throw jsonError('Выберите разрешение публикации ВКонтакте');
+  return transaction(()=>{communityPublications.setPreference(ride.id,data.allowed);return {ok:true,allowed:data.allowed}});
  }
  const routeEdit=path.match(/^\/api\/rides\/([^/]+)\/route$/);
  if(routeEdit&&method==='POST'){const trip=rideById(routeEdit[1]);if(trip.driver_id!==actor.id)throw jsonError('Изменение маршрута доступно только водителю',403);life.mutable(trip);if(trip.series_id&&q("SELECT id FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",trip.id))throw jsonError('Для этой даты есть заявки. Перенос требует отмены и повторного бронирования.',409);const reason=clean(data.reason,1000);if(!reason)throw jsonError('Укажите причину изменения маршрута');const plan=roadRouter.prepare(actor,data);if(!plan)throw jsonError('Пересчитайте дорожный маршрут или укажите ручную длительность и часовые пояса');const from=clean(data.from,100),to=clean(data.to,100);if(!from||!to||from===to)throw jsonError('Проверьте маршрут');return transaction(()=>{const fresh=rideById(trip.id);life.mutable(fresh);if(fresh.origin===from&&fresh.destination===to&&fresh.date===data.date&&fresh.time===data.time&&fresh.pickup===clean(data.pickup,150)&&fresh.dropoff===clean(data.dropoff,150)&&fresh.departure_at===plan.departureAt&&fresh.estimated_arrival_at===plan.arrivalAt&&JSON.stringify(JSON.parse(fresh.route_points_json||'[]'))===JSON.stringify(plan.points))return {id:trip.id,repeated:true};run('UPDATE rides SET origin=?,destination=?,date=?,time=?,pickup=?,dropoff=? WHERE id=?',from,to,data.date,data.time,clean(data.pickup,150),clean(data.dropoff,150),trip.id);roadRouter.attach(trip.id,actor,plan,reason);for(const person of life.members(trip))life.event(person,'route_changed','route-change:'+uid(),'Маршрут обновлён','Водитель обновил маршрут или время отправления.','/ride/'+trip.id,trip.id);return {id:trip.id}})}
