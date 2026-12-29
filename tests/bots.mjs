@@ -12,7 +12,7 @@ import {botHash} from '../server/bots.mjs';
 const captured=[],dir=await mkdtemp(join(tmpdir(),'poputi-bots-')),road=await roadFixture();
 const fixture=http.createServer(async(req,res)=>{const parts=[];for await(const part of req)parts.push(part);captured.push({path:req.url,body:req.headers['content-type'].includes('form-urlencoded')?Object.fromEntries(new URLSearchParams(Buffer.concat(parts).toString())):JSON.parse(Buffer.concat(parts))});res.setHeader('content-type','application/json');res.end(JSON.stringify(req.url.startsWith('/vk')?{response:123}:{ok:true,result:{message_id:123}}));});
 fixture.listen(0,'127.0.0.1');await once(fixture,'listening');
-const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_WEBHOOK_SECRET:'test_webhook_secret_'.repeat(3),TELEGRAM_BOT_USERNAME:'poputi_fixture_bot',VK_BOT_TOKEN:'fixture-token',VK_GROUP_ID:'123456',VK_CALLBACK_SECRET:'fixture_vk_secret_'.repeat(3),VK_CONFIRMATION_CODE:'fixture-confirmation',BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
+const env={...process.env,...road.env,DATA_DIR:dir,HOST:'127.0.0.1',PORT:'0',PUBLIC_ORIGIN:'https://app.example.test',TELEGRAM_BOT_TOKEN:'123456:'+ 'test_token_'.repeat(4),TELEGRAM_WEBHOOK_SECRET:'test_webhook_secret_'.repeat(3),TELEGRAM_BOT_USERNAME:'poputi_fixture_bot',VK_BOT_TOKEN:'fixture-token',VK_GROUP_ID:'123456',VK_CALLBACK_SECRET:'fixture_vk_secret_'.repeat(3),VK_CONFIRMATION_CODE:'fixture-confirmation',VK_MEMBERSHIP_ENABLED:'1',VK_MEMBERSHIP_HMAC_KEY:'synthetic-test-key-'.repeat(3),BOT_FIXTURE_ORIGIN:'http://127.0.0.1:'+fixture.address().port,EMAIL_AUTH_ENABLED:'0'};
 const child=spawn(process.execPath,['--import','./tests/helpers/bot-network.mjs','server/server.mjs'],{env,stdio:['ignore','pipe','pipe']});
 let output='';child.stderr.on('data',c=>output+=c);
 let db;
@@ -24,6 +24,32 @@ try{
  const register=async username=>api('/register','',{username,password:'bot-test-password'});
  const admin=await register('bot_admin'),driver=await register('bot_driver'),p1=await register('bot_passenger_one'),p2=await register('bot_passenger_two');
  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(admin.user.id);
+ // Run through real HTTP callbacks, while the message bot remains disabled.
+ const beforeUsers=query('SELECT count(*) n FROM users').n;
+ const beforeIdentities=query('SELECT count(*) n FROM bot_identities').n;
+ const memberEvent={type:'group_join',group_id:123456,secret:env.VK_CALLBACK_SECRET,event_id:'member-1',object:{user_id:99999,join_type:'join'}};
+ async function memberHook(payload,expected=200){
+  const res=await fetch(base+'/api/bots/webhook/vk',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});
+  assert.equal(res.status,expected);
+  if(expected===200)assert.equal(await res.text(),'ok');
+ }
+ await memberHook({...memberEvent,secret:'wrong'},403);
+ await memberHook({...memberEvent,group_id:321},403);
+ await memberHook({...memberEvent,event_id:''},400);
+ await memberHook(memberEvent);await memberHook(memberEvent);
+ await memberHook({...memberEvent,type:'group_leave',event_id:'member-2'});
+ await memberHook(memberEvent); // Replay cannot restore membership.
+ await memberHook({...memberEvent,event_id:'member-3',object:{user_id:12345}});
+ const membership=await api('/admin/bots/vk-membership',admin.token);
+ assert.deepEqual({...membership,lastReceivedAt:0},{enabled:true,observed:2,lastObservedJoined:1,joinEvents:2,leaveEvents:1,lastReceivedAt:0,coverage:'callback_observed_only'});
+ await api('/admin/bots/vk-membership',driver.token,undefined,403);
+ assert.equal(query('SELECT count(*) n FROM users').n,beforeUsers);
+ assert.equal(query('SELECT count(*) n FROM bot_identities').n,beforeIdentities);
+ assert.equal(query('SELECT count(*) n FROM bot_outbox').n,0);
+ assert.equal(query('SELECT count(*) n FROM bot_inbox').n,0);
+ assert.equal(captured.length,0);
+ assert.equal(query('SELECT count(*) n FROM vk_membership_events').n,3);
+ assert(rows('SELECT member_key FROM vk_membership_members').every(x=>/^[a-f0-9]{64}$/.test(x.member_key)));
  const reason='Изолированное тестирование';
  await api('/admin/bots/channel',admin.token,{platform:'telegram',enabled:true,reason});
  await api('/admin/bots/channel',admin.token,{platform:'vk',enabled:true,reason});
