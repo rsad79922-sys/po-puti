@@ -94,9 +94,10 @@ try{
  await subscribe('vk',202,'Нефтекамск','Ижевск',false,'07:00–09:00','600');
  const vkSub=query('SELECT id FROM bot_route_subscriptions WHERE identity_id=?',ident('vk',202).id);
  assert.deepEqual({...query('SELECT time_from,time_to,max_price FROM vk_route_subscription_filters WHERE subscription_id=?',vkSub.id)},{time_from:'07:00',time_to:'09:00',max_price:600});
+ await subscribe('vk',202,'Нефтекамск','Ижевск',false,'08:00–08:00','500'); // overlap must still deliver once
  await subscribe('telegram',101,'Нефтекамск','Уфа');
  await subscribe('telegram',101,'Нефтекамск','Ижевск',true); // overlapping subscriptions deduplicate deliveries
- assert.equal(query('SELECT count(*) n FROM bot_route_subscriptions').n,4);
+ assert.equal(query('SELECT count(*) n FROM bot_route_subscriptions').n,5);
  // Publish through the real bot wizard and existing road/ride handler.
  await hook('telegram',303,'publish');await chooseCity('telegram',303,'Нефт');await chooseCity('telegram',303,'Ижевск');
  for(const value of [date,'08:00','3','500','Lada Vesta'])await hook('telegram',303,value);
@@ -105,6 +106,7 @@ try{
  const ride=query('SELECT * FROM rides WHERE driver_id=?',driver.user.id);assert(ride);assert.equal(ride.departure_timezone,'Asia/Yekaterinburg');
  await wait(()=>query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",ride.id).n===2);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND identity_id=? AND ref_id=?",ident('telegram',101).id,ride.id).n,1);
+ assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND identity_id=? AND ref_id=?",ident('vk',202).id,ride.id).n,1,'overlapping VK filters deduplicate');
  // Same webhook delivery (including confirmation) cannot publish or notify twice.
  const duplicate=await fetch(base+'/api/bots/webhook/telegram',{method:'POST',headers:{'content-type':'application/json','x-telegram-bot-api-secret-token':env.TELEGRAM_WEBHOOK_SECRET},body:JSON.stringify(update.payload)});assert.equal(duplicate.status,200);
  assert.equal(query('SELECT count(*) n FROM rides WHERE driver_id=?',driver.user.id).n,1);
@@ -121,6 +123,8 @@ try{
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",unrelated.id).n,0);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",wrongDate.id).n,0);
  assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=?",reverse.id).n,1);
+ await subscribe('vk',202,'Уфа','Нефтекамск'); // both explicit skip buttons
+ assert(query("SELECT s.id FROM bot_route_subscriptions s LEFT JOIN vk_route_subscription_filters f ON f.subscription_id=s.id WHERE s.identity_id=? AND s.origin='уфа' AND f.subscription_id IS NULL",ident('vk',202).id));
  // Shared search respects number of passengers; guest search does not create an app account.
  await hook('vk',909,'search');await chooseCity('vk',909,'Нефтекамск');await chooseCity('vk',909,'Ижевск');await hook('vk',909,date);await hook('vk',909,'2');
  assert.equal(st('vk',909).flow,'results');assert.equal(query('SELECT count(*) n FROM users').n,initialUsers);
