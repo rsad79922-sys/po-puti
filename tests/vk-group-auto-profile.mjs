@@ -14,7 +14,7 @@ async function api(path,data,token){
  const r=await fetch(app.base+'/api/'+path,{method:data===undefined?'GET':'POST',headers:{'content-type':'application/json',...(token?{authorization:'Bearer '+token}:{})},body:data===undefined?undefined:JSON.stringify(data)});return {status:r.status,body:await r.json()};
 }
 async function event(id,kind='join',key=randomUUID(),override={},expected=200){
- const r=await fetch(app.base+'/api/bots/webhook/vk',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'group_'+kind,group_id:123456,secret:cb,event_id:key,object:{user_id:id},...override})});
+ const r=await fetch(app.base+'/api/bots/webhook/vk',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({type:'group_'+kind,group_id:123456,secret:cb,event_id:key,object:{user_id:id,...(kind==='join'?{join_type:'join'}:{})},...override})});
  assert.equal(r.status,expected);if(expected===200)assert.equal(await r.text(),'ok');
 }
 try{
@@ -26,6 +26,8 @@ try{
  const profile=id=>db.prepare('SELECT * FROM vk_group_profiles WHERE group_id=? AND member_key=?').get('123456',memberKey(id));
  await event(50001,'join','j-invalid',{secret:'wrong'},403);assert.equal(count('vk_group_profiles'),0);
  await event(50002,'leave','l-alone');assert.equal(count('vk_group_profiles'),0);
+ await event(50002,'join','request-only',{object:{user_id:50002,join_type:'request'}});assert.equal(count('vk_group_profiles'),0);
+ await event(50002,'join','unsure-only',{object:{user_id:50002,join_type:'unsure'}});assert.equal(count('vk_group_profiles'),0);
  await event(50001,'join','j1');
  const reserved=profile(50001);assert.match(reserved.profile_id,/^[0-9a-f-]{36}$/);assert.equal(reserved.activated_at,null);assert.equal(count('users'),before);assert.equal(count('mini_accounts'),0);assert.equal(count('privacy_consents'),beforeConsent);
  await event(50001,'join','j1');await event(50001,'join','j2');assert.equal(profile(50001).profile_id,reserved.profile_id);assert.equal(count('vk_group_profiles'),1);
