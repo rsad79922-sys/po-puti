@@ -4,6 +4,7 @@ import {botConfiguration,decodeBotUpdate,botTransport} from './bots-transport.mj
 import {botConversations} from './bots-conversations.mjs';
 import {botsAdmin} from './bots-admin.mjs';
 import {createVkMembership} from './vk-membership.mjs';
+import {normalizeVkRouteFilters,matchVkRouteFilters} from './vk-route-filters.mjs';
 
 export const botHash=s=>createHash('sha256').update(s).digest('hex');
 export const botDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
@@ -87,12 +88,16 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   const from=String(data.from||'').trim(),to=String(data.to||'').trim(),expires=Number(data.expires);
   if(!from||from.length>100||!to||to.length>100||botCity(from)===botCity(to)||!botDay(data.dateFrom)||!botDay(data.dateTo)||data.dateFrom>data.dateTo||data.dateTo<new Date(clock()).toISOString().slice(0,10)||!Number.isSafeInteger(expires)||expires<=clock()||typeof data.reverse!=='boolean')throw fail('Проверьте маршрут, даты и срок подписки');
   if(subscriptionId&&!get('SELECT id FROM bot_route_subscriptions WHERE id=? AND identity_id=?',subscriptionId,id))throw fail('Подписка не найдена',404);
-  const subId=subscriptionId||randomUUID();
-  run('INSERT INTO bot_route_subscriptions(id,identity_id,origin,destination,reverse,date_from,date_to,expires,created) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET origin=excluded.origin,destination=excluded.destination,reverse=excluded.reverse,date_from=excluded.date_from,date_to=excluded.date_to,expires=excluded.expires,active=1',subId,id,botCity(from),botCity(to),Number(data.reverse),data.dateFrom,data.dateTo,expires,clock());
+  const subId=subscriptionId||randomUUID(),vk=identity(id).platform==='vk';
+  const filters=vk?normalizeVkRouteFilters(data):null;
+  const save=()=>run('INSERT INTO bot_route_subscriptions(id,identity_id,origin,destination,reverse,date_from,date_to,expires,created) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET origin=excluded.origin,destination=excluded.destination,reverse=excluded.reverse,date_from=excluded.date_from,date_to=excluded.date_to,expires=excluded.expires,active=1',subId,id,botCity(from),botCity(to),Number(data.reverse),data.dateFrom,data.dateTo,expires,clock());
+  if(vk)tx(()=>{save();if(filters.timeFrom===null&&filters.maxPrice===null)run('DELETE FROM vk_route_subscription_filters WHERE subscription_id=?',subId);else run('INSERT INTO vk_route_subscription_filters VALUES(?,?,?,?) ON CONFLICT(subscription_id) DO UPDATE SET time_from=excluded.time_from,time_to=excluded.time_to,max_price=excluded.max_price',subId,filters.timeFrom,filters.timeTo,filters.maxPrice);});else save();
   return subId;
  }
  function matches(i,r,eventCreated=clock()) {
-  return !!get(`SELECT 1 FROM bot_route_subscriptions s WHERE s.identity_id=? AND s.active=1 AND s.expires>? AND s.created<=? AND ? BETWEEN s.date_from AND s.date_to AND ((s.origin=? AND s.destination=?) OR (s.reverse=1 AND s.origin=? AND s.destination=?)) LIMIT 1`,i.id,clock(),eventCreated,r.date,botCity(r.origin),botCity(r.destination),botCity(r.destination),botCity(r.origin));
+  const criteria=`s.identity_id=? AND s.active=1 AND s.expires>? AND s.created<=? AND ? BETWEEN s.date_from AND s.date_to AND ((s.origin=? AND s.destination=?) OR (s.reverse=1 AND s.origin=? AND s.destination=?))`,params=[i.id,clock(),eventCreated,r.date,botCity(r.origin),botCity(r.destination),botCity(r.destination),botCity(r.origin)];
+  if(i.platform!=='vk')return !!get(`SELECT 1 FROM bot_route_subscriptions s WHERE ${criteria} LIMIT 1`,...params);
+  return all(`SELECT f.time_from,f.time_to,f.max_price FROM bot_route_subscriptions s LEFT JOIN vk_route_subscription_filters f ON f.subscription_id=s.id WHERE ${criteria}`,...params).some(f=>matchVkRouteFilters(f,r));
  }
  function campaign(user,{source='friend',rideId=null}={}) {
   if(rideId){const r=trip(rideId,user.id);if(r.driver_id!==user.id)throw fail('Поделиться объявлением может водитель',403);}
