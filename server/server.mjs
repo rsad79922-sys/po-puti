@@ -5,6 +5,7 @@
  * Behind an HTTPS reverse proxy; never expose this directly on the public internet.
  */
 import {createMiniAuth} from './mini-auth.mjs';
+import {createVkIdWeb} from './vkid-web.mjs';
 import {vkUserApiRoute,vkUserStaticRoute,vkUserUiOrigin} from './vk-user-ui.mjs';
 import {migrateBonuses,createBonuses} from './bonuses.mjs';
 import {migrateVkBonusDraft,createVkBonusDraft} from './vk-bonus-draft.mjs';
@@ -121,6 +122,7 @@ const emailAuth=createEmailAuth(database,{needsInitialPassword,mailer:smtpMailer
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
 const miniAuth=createMiniAuth({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,
  unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion});
+const vkidWeb=createVkIdWeb({get:q,run,tx:transaction,clock:now,fail:jsonError,unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion,actorOf:getActor,logIn:loggedIn});
 database.exec('CREATE TRIGGER IF NOT EXISTS mini_account_erasure AFTER INSERT ON account_deletions BEGIN DELETE FROM mini_accounts WHERE user_id=NEW.user_id; END');
 // Preserve signup during staged rollout. Once enabled, never fall back to
 // password-only registration on SMTP failure or a missing environment key.
@@ -315,7 +317,7 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
  const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
- if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired};
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.visible?{vkidWeb:true}:{})};
  if(path==='/api/mini-auth'&&method==='POST'){
    checkRate('mini:'+clientIp(req));
    const vkUser=data?.provider==='vk';
@@ -583,6 +585,7 @@ const server=http.createServer(async(req,res)=>{
  }
   if(req.method==='OPTIONS'){res.writeHead(origin&&!originAllowed?403:204);res.end();return;}
   if(origin&&!originAllowed&&reqUrl.pathname.startsWith('/api/'))throw jsonError('Origin не разрешён',403);
+  if(await vkidWeb.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vkid-web:'+clientIp(req))}))return;
   if(await vkMiniApp.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-miniapp:'+clientIp(req))}))return;
   if(vkPublicationOAuth.matches(reqUrl.pathname)&&await vkPublicationOAuth.handle(req,res,reqUrl,{readBody:parseBody,send,rate:()=>checkRate('vk-oauth:'+clientIp(req))}))return;
   if(reqUrl.pathname==='/config.js'&&(req.method==='GET'||req.method==='HEAD')){res.writeHead(200,{'content-type':'text/javascript; charset=utf-8','cache-control':'no-store'});res.end(req.method==='HEAD'?undefined:'window.PO_PUTI_BACKEND = true;');return;}
