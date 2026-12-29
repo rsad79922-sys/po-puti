@@ -1,6 +1,8 @@
 import {createHmac,timingSafeEqual,randomBytes,randomUUID} from 'node:crypto';
+import {verifyVkUserLaunch} from './vk-user-launch.mjs';
 
 export function verifyLaunch(provider,raw,env,now){
+ if(provider==='vk')return verifyVkUserLaunch(raw,env,now);
  const token=provider==='telegram'?env.TELEGRAM_BOT_TOKEN:provider==='max'?env.MAX_BOT_TOKEN:null;
  if(!token||typeof raw!=='string'||raw.length>16384)return null;
  const fields=new URLSearchParams(raw),signature=fields.get('hash');
@@ -29,14 +31,22 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
  provider TEXT NOT NULL, external TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  PRIMARY KEY(provider,external), UNIQUE(provider,user_id));
  CREATE TABLE IF NOT EXISTS mini_used(signature TEXT PRIMARY KEY, expires INTEGER NOT NULL);`);
- return async data=>{
+ return async (data,sessionActor=null)=>{
   const {provider,action}=data;
   const launch=verifyLaunch(provider,data.initData,env,clock());
   const deny=()=>{throw fail('Откройте мини-приложение заново или войдите через сайт.',401)};
   if(!launch)deny();
   const {external,name,signature}=launch;
+  // Do not infer identity or merge profiles from VK names, group joins or email hints.
+  if(provider==='vk'&&!['check','create','link','linkCurrent'].includes(action))deny();
+  if(provider==='vk'&&action==='create'&&(data.termsAccepted!==true||data.termsVersion!==policy()))deny();
   let existing;
+  if(provider==='vk'&&action==='linkCurrent'){
+   if(data.linkConfirmed!==true||sessionActor?.role!=='user')deny();
+   existing=sessionActor;
+  }
   if(action==='link'){
+   if(provider==='vk'&&data.linkConfirmed!==true)deny();
    const login=String(data.login||'').trim().toLowerCase();
    if(typeof data.password!=='string'||data.password.length>128)deny();
    existing=login.includes('@')?byEmail(login):get('SELECT * FROM users WHERE username=?',login);
