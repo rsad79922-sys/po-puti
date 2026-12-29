@@ -27,7 +27,7 @@ export function verifyLaunch(provider,raw,env,now){
  return {external:String(user.id),name:name||'Попутчик',signature};
 }
 
-export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,hash,policy,env=process.env}){
+export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,hash,policy,accountLinks=null,env=process.env}){
  db.exec(`CREATE TABLE IF NOT EXISTS mini_accounts(
  provider TEXT NOT NULL, external TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  PRIMARY KEY(provider,external), UNIQUE(provider,user_id));
@@ -41,9 +41,10 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
   if(!launch)deny();
   const {external,name,signature}=launch;
   // Do not infer identity or merge profiles from VK names, group joins or email hints.
-  if(provider==='vk'&&!['check','create','link','linkCurrent'].includes(action))deny();
+  if(provider==='vk'&&!['check','create','link','linkCurrent','linkCode'].includes(action))deny();
   if(provider==='vk'&&action!=='check'&&data.vkDisclosureVersion!==vkDisclosure)deny();
   if(provider==='vk'&&action==='create'&&(data.termsAccepted!==true||data.termsVersion!==policy()))deny();
+  if(action==='linkCode'&&(!accountLinks?.targetEnabled(provider)||data.linkConfirmed!==true))deny();
   let existing;
   if(provider==='vk'&&action==='linkCurrent'){
    if(data.linkConfirmed!==true||sessionActor?.role!=='user')deny();
@@ -66,7 +67,10 @@ export function createMiniAuth({db,get,run,tx,clock,fail,unavailable,byEmail,has
    let id=linked?.user_id||chat?.user_id;
    const groupProfile=provider==='vk'?findVkGroupProfile(membership,external):null;
    if(!id&&action==='check')return groupProfile&&!groupProfile.activated_at?{chooseAccount:true,groupProfile:true}:null;
-   if(existing){
+   if(action==='linkCode'){
+    if(id)throw fail('Этот аккаунт уже привязан. Автоматически объединять два аккаунта нельзя.',409);
+    id=accountLinks.consume(data.linkCode,provider);
+   }else if(existing){
     if(id&&id!==existing.id)deny();
     id=existing.id;
     if(get('SELECT hash FROM users WHERE id=?',id)?.hash!==existing.hash)deny();

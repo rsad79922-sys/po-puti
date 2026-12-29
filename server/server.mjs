@@ -5,6 +5,7 @@
  * Behind an HTTPS reverse proxy; never expose this directly on the public internet.
  */
 import {createMiniAuth} from './mini-auth.mjs';
+import {createAccountLinks} from './account-links.mjs';
 import {createVkIdWeb} from './vkid-web.mjs';
 import {vkUserApiRoute,vkUserStaticRoute,vkUserUiOrigin} from './vk-user-ui.mjs';
 import {migrateBonuses,createBonuses} from './bonuses.mjs';
@@ -120,9 +121,10 @@ const jsonError=(message,status=400)=>Object.assign(new Error(message),{status})
 const needsInitialPassword=user=>!!user&&user.username.startsWith('mini_')&&!emailAuth.emailOf(user.id)&&!!q('SELECT 1 FROM mini_accounts WHERE user_id=?',user.id);
 const emailAuth=createEmailAuth(database,{needsInitialPassword,mailer:smtpMailer(),hash:boundedHash,validPassword:passwordValid,jsonError,isUnavailable:privacy.isUnavailable,policyVersion:()=>clientConfig().privacy.policyVersion});
 const PUBLIC_ORIGIN = process.env.PUBLIC_ORIGIN || '';
+const accountLinks=createAccountLinks({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,unavailable:privacy.isUnavailable});
 const miniAuth=createMiniAuth({db:database,get:q,run,tx:transaction,clock:now,fail:jsonError,
- unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion});
-const vkidWeb=createVkIdWeb({get:q,run,tx:transaction,clock:now,fail:jsonError,unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion,actorOf:getActor,logIn:loggedIn});
+ unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion,accountLinks});
+const vkidWeb=createVkIdWeb({get:q,run,tx:transaction,clock:now,fail:jsonError,unavailable:privacy.isUnavailable,byEmail:emailAuth.byEmail,hash:boundedHash,policy:()=>clientConfig().privacy.policyVersion,actorOf:getActor,logIn:loggedIn,accountLinks});
 database.exec('CREATE TRIGGER IF NOT EXISTS mini_account_erasure AFTER INSERT ON account_deletions BEGIN DELETE FROM mini_accounts WHERE user_id=NEW.user_id; END');
 // Preserve signup during staged rollout. Once enabled, never fall back to
 // password-only registration on SMTP failure or a missing environment key.
@@ -317,13 +319,13 @@ async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
  const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
- if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.visible?{vkidWeb:true}:{})};
+ if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.visible?{vkidWeb:true}:{}),...(accountLinks.enabled?{accountLinkCodes:true}:{})};
  if(path==='/api/mini-auth'&&method==='POST'){
    checkRate('mini:'+clientIp(req));
    const vkUser=data?.provider==='vk';
    if(vkUser&&req.headers['x-po-puti-session']==='cookie')throw jsonError('Вход ВКонтакте использует отдельную сессию',400);
    const user=await miniAuth(data,vkUser&&data.action==='linkCurrent'?requireActor(req):null);
-   return user?.chooseAccount===true?{chooseAccount:true,groupProfile:true}:user?loggedIn(user,req,res,vkUser?8*3600000:SESSION_MS):{chooseAccount:true};
+   return !user||user.chooseAccount===true?{chooseAccount:true,...(user?.groupProfile===true?{groupProfile:true}:{}),...(accountLinks.targetEnabled(data.provider)&&['max','vk'].includes(data.provider)?{accountLinkCodes:true}:{})}:loggedIn(user,req,res,vkUser?8*3600000:SESSION_MS);
  }
  const emailRoute=method==='POST'&&path.match(/^\/api\/email-auth\/(register|bind|reset)\/(start|resend|finish)$/);
  if(emailRoute){
@@ -350,6 +352,9 @@ async function handleApi(req,res,path,data){const method=req.method;
  const actor=requireActor(req);
  life.tick();
  const params=new URL(req.url,'http://localhost').searchParams;
+ if(path==='/api/account-links'&&method==='GET')return accountLinks.status(actor,sha(requestToken(req)||''));
+ if(path==='/api/account-links/code'&&method==='POST'){checkRate('account-link-issue:'+actor.id);return accountLinks.issue(actor,sha(requestToken(req)||''),data.target,data.confirmed);}
+ if(path==='/api/account-links/revoke'&&method==='POST'){checkRate('account-link-revoke:'+actor.id);return accountLinks.revoke(actor,sha(requestToken(req)||''));}
  if(path.startsWith('/api/admin/')){requireAdmin(actor);const verified=q('SELECT verified_at FROM session_mfa WHERE token_hash=?',sha(requestToken(req)))?.verified_at;if((mfa.required()||mfa.get(actor.id)?.enabled)&&path!=='/api/admin/mfa/enroll'&&path!=='/api/admin/mfa/verify'&&(!verified||now()-verified>8*3600000))throw jsonError('Требуется подтверждение MFA',403);}
  if(path==='/api/admin/vk-bonus-draft'){if(method==='POST')checkRate('vk-bonus-draft:'+actor.id);return vkBonusDraft.handle(actor,path,method,data);}
  if(path==='/api/bonus'||path.startsWith('/api/bonus/')||path==='/api/admin/bonus'||path.startsWith('/api/admin/bonus/')){if(method==='POST')checkRate('bonus:'+actor.id);return bonuses.handle(actor,path,method,data);}
@@ -606,7 +611,7 @@ for(const signal of ['SIGTERM','SIGINT'])process.on(signal,()=>{
  server.closeIdleConnections();
 });
 // Expired credentials are maintenance data, never user records.
-const sessionCleanup=setInterval(()=>{run('DELETE FROM sessions WHERE expires<=?',now());emailAuth.prune()},60000);sessionCleanup.unref();
+const sessionCleanup=setInterval(()=>{run('DELETE FROM sessions WHERE expires<=?',now());emailAuth.prune();accountLinks.cleanup()},60000);sessionCleanup.unref();
 const PORT=Number(process.env.PORT||8080),HOST=process.env.HOST||'127.0.0.1';
 if(process.env.ADMIN_USERNAME||process.env.ADMIN_PASSWORD)console.warn('ADMIN_* bootstrap is retired; use scripts/admin-user.mjs for an existing account');
 await migrateLegacyPhotos();
