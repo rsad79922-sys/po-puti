@@ -41,7 +41,7 @@ try{
  await memberHook(memberEvent); // Replay cannot restore membership.
  await memberHook({...memberEvent,event_id:'member-3',object:{user_id:12345}});
  const membership=await api('/admin/bots/vk-membership',admin.token);
- assert.deepEqual({...membership,lastReceivedAt:0},{enabled:true,observed:2,lastObservedJoined:1,joinEvents:2,leaveEvents:1,lastReceivedAt:0,coverage:'callback_observed_only'});
+ assert.deepEqual({...membership,lastReceivedAt:0},{enabled:true,retentionDays:90,observed:2,lastObservedJoined:1,joinEvents:2,leaveEvents:1,lastReceivedAt:0,coverage:'callback_observed_only'});
  await api('/admin/bots/vk-membership',driver.token,undefined,403);
  assert.equal(query('SELECT count(*) n FROM users').n,beforeUsers);
  assert.equal(query('SELECT count(*) n FROM bot_identities').n,beforeIdentities);
