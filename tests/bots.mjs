@@ -112,9 +112,9 @@ try{
  assert.equal(query('SELECT count(*) n FROM rides WHERE driver_id=?',driver.user.id).n,1);
  const appState=await api('/state',driver.token);assert(appState.rides.some(r=>r.id===ride.id));
  // Exact route filtering including other cities, dates, reverse and inactive subscriptions.
- const create=async(from,to,day=date,time='09:00',price=600)=>api('/rides',driver.token,{from,to,date:day,time,seats:3,price,car:'Lada',departureAt:day+'T'+time+':00+05:00',estimatedDurationMinutes:120});
+ const create=async(from,to,day=date,time='09:00',price=600,seats=3)=>api('/rides',driver.token,{from,to,date:day,time,seats,price,car:'Lada',departureAt:day+'T'+time+':00+05:00',estimatedDurationMinutes:120});
  const unrelated=await create('Москва','Казань'),reverse=await create('Ижевск','Нефтекамск'),wrongDate=await create('Нефтекамск','Ижевск',new Date(Date.now()+5*86400000).toISOString().slice(0,10));
- const tooLate=await create('Нефтекамск','Ижевск',date,'15:00',500),tooExpensive=await create('Нефтекамск','Ижевск',date,'08:30',601);
+ const tooLate=await create('Нефтекамск','Ижевск',date,'15:00',500,1),tooExpensive=await create('Нефтекамск','Ижевск',date,'08:30',601,1);
  await wait(()=>query('SELECT count(*) n FROM bot_ride_events WHERE done=0').n===0);
  for(const item of [tooLate,tooExpensive]){
   assert.equal(query("SELECT count(*) n FROM bot_outbox WHERE kind='new_ride' AND ref_id=? AND identity_id=?",item.id,ident('vk',202).id).n,0);
