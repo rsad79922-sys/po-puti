@@ -57,16 +57,21 @@ export function communityPublicationTransport({env=process.env,fetcher=fetch,get
  }
  return {create,edit,verify,reconcile,inspect:request};
 }
-export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId}={}){
+export async function validateVkPublicationToken(token,groupId,{fetcher=fetch,applicationId,verifyPostId}={}){
  const transport=communityPublicationTransport({env:{VK_WALL_TOKEN:token},fetcher});
  const fail=code=>Object.assign(Error('VK authorization failed; credentials redacted'),{publicationCode:code});
  async function inspect(method,body={}){let r;for(let attempt=0;attempt<3;attempt++){r=await transport.inspect('vk',method,body);if(r.ok)return r.value;if(r.code!=='api_6'||attempt===2)break;await new Promise(resolve=>setTimeout(resolve,1000));}throw fail('vk_'+r.code+(r.authorizationReason?'_'+r.authorizationReason:''));}
  let users;try{users=await inspect('users.get')}catch(error){if(error.publicationCode==='vk_api_27')throw fail('vk_wall_requires_user_authorization');throw error;}
  if(!Array.isArray(users)||!users[0]?.id)throw fail('vk_wall_user_identity_invalid');
- if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId)))throw fail('vk_application_identity_invalid');}
+ if(applicationId){const apps=await inspect('apps.get'),items=Array.isArray(apps)?apps:apps?.items||[];if(!items.some(app=>String(app.id)===String(applicationId))||verifyPostId!==undefined&&(items.length!==1||String(items[0].id)!==String(applicationId)))throw fail('vk_application_identity_invalid');}
  const permissions=await inspect('account.getAppPermissions');if(!Number.isSafeInteger(permissions)||(permissions&8192)!==8192)throw fail('vk_wall_scope_required');
  const response=await inspect('groups.getById',{group_id:groupId,fields:'can_post'}),groups=Array.isArray(response)?response:response?.groups||[];
  if(!groups.some(g=>String(g.id)===groupId&&g.is_admin))throw fail('vk_community_admin_rights_required');
  await inspect('wall.get',{owner_id:'-'+groupId,filter:'owner',count:1});
+ if(verifyPostId!==undefined){
+  if(!applicationId||!id(verifyPostId))throw fail('vk_candidate_post_invalid');
+  const response=await inspect('wall.getById',{posts:'-'+groupId+'_'+verifyPostId}),posts=Array.isArray(response)?response:response?.items||[];
+  if(!posts.some(post=>String(post.id)===String(verifyPostId)&&String(post.owner_id)==='-'+groupId&&!post.is_deleted))throw fail('vk_candidate_post_readback_missing');
+ }
  return true;
 }
