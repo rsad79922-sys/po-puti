@@ -27,7 +27,7 @@ const insideTelegramMiniApp = (() => {
   }
 })();
 const productionEmailRequired=remoteMode&&(location.origin==='https://vputipoputka.ru'||SERVER_BASE==='https://vputipoputka.ru');
-let miniLaunch=null,miniChoice=false,initialPassword=false,emailRequired=productionEmailRequired,miniError='';
+let miniLaunch=null,miniChoice=false,miniGroupProfile=false,initialPassword=false,emailRequired=productionEmailRequired,miniError='';
 if(insideVkMiniApp){
  miniLaunch={provider:'vk',initData:window.PO_PUTI_VK_CONTEXT.initData,termsVersion:window.PO_PUTI_VK_CONTEXT.termsVersion,vkDisclosureVersion:window.PO_PUTI_VK_CONTEXT.vkDisclosureVersion};
  delete window.PO_PUTI_VK_CONTEXT;
@@ -46,9 +46,9 @@ function miniPanel(){
  const brand=miniLaunch.provider==='vk'?'ВКонтакте':miniLaunch.provider==='max'?'MAX':'Telegram';
  const vk=miniLaunch.provider==='vk';
  return `<section class="section-card stack"><h2>Вход через ${brand}</h2>
- ${vk?'<p class="subtle">Для входа мы проверяем подпись и свежесть запуска ВКонтакте, а ID ВКонтакте сохраняем для связи с вашим профилем «По пути». Вступление в сообщество не создаёт профиль автоматически. Отозвать согласие или направить запрос на удаление данных можно по контактам в <a href="/vk-miniapp/privacy.html" target="_blank" rel="noopener noreferrer">политике конфиденциальности</a>. Этот вход не включает рассылку сообщений сообщества.</p>':''}
+ ${vk?'<p class="subtle">Для входа мы проверяем подпись и свежесть запуска ВКонтакте, а ID ВКонтакте сохраняем для связи с вашим профилем «По пути». При вступлении в сообщество может быть создан профиль с внутренним идентификатором; для входа необходимо ваше подтверждение. Отозвать согласие или направить запрос на удаление данных можно по контактам в <a href="/vk-miniapp/privacy.html" target="_blank" rel="noopener noreferrer">политике конфиденциальности</a>. Этот вход не включает рассылку сообщений сообщества.</p>':''}
  <form id="mini-create" class="stack"><label class="checkbox-line"><input type="checkbox" name="terms" required> Принимаю <a href="${WEB_PATH_PREFIX}/privacy.html" target="_blank" rel="noopener">условия обработки данных</a>${vk?' и обработку данных входа ВКонтакте, описанную выше':''}</label>
- <button class="btn btn-primary">Создать профиль через ${brand}</button></form>
+ <button class="btn btn-primary">${vk&&miniGroupProfile?'Активировать профиль через ':'Создать профиль через '}${brand}</button></form>
  <details><summary>Уже есть профиль? Привязать его</summary>
  ${vk?'<p class="subtle">Если вы создали профиль через MAX или Telegram без пароля, сначала войдите в этот профиль привычным способом, подтвердите почту и задайте пароль в разделе профиля. Затем вернитесь сюда. Не создавайте второй профиль вместо своего существующего.</p>':''}
  <form id="mini-link" class="stack"><label class="field">Почта или логин<input name="login" required autocomplete="username"></label>
@@ -63,7 +63,7 @@ async function enterMini(action,fields={}){
  try{
   const vk=miniLaunch.provider==='vk';
   const result=await api('/mini-auth','POST',{...miniLaunch,...fields,action,termsAccepted:action==='create'&&(!vk||fields.terms==='on'),...(vk?{linkConfirmed:fields.linkConfirmed==='on'}:{})});
-  if(result.chooseAccount){miniChoice=true;render();return}
+  if(result.chooseAccount){miniChoice=true;miniGroupProfile=vk&&result.groupProfile===true;render();return}
   miniChoice=false;miniLaunch=null;
   if(vk){if(!result.token||result.user?.role!=='user')throw Error('Не удалось подтвердить вход ВКонтакте');accessToken=result.token;}
   else{accessToken='cookie:'+ids();safeStorage.removeItem(TOKEN_STORE);safeStorage.setItem(COOKIE_STORE,accessToken);}
