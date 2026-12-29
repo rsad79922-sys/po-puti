@@ -92,7 +92,7 @@ async function runUnifiedSearch(more=false,resolving=false){
 }
 async function syncFeatures(){
  if(!remoteMode||!accessToken){if(nativeSearchVisible){nativeSearchVisible=false;nativeBridge()?.closeSearch().catch(()=>{})}return;}
- if(!featureState.config&&!featureState.loading){featureState.loading=true;const token=accessToken;try{const config=await api('/client-config');if(token!==accessToken)return;featureState.config=config;featureState.consent=safeStorage.getItem(consentStorageKey())==='true';}catch{}finally{featureState.loading=false}}
+ if(!featureState.config&&!featureState.loading){featureState.loading=true;const token=accessToken;try{const config=await api('/client-config');if(token!==accessToken)return;if(insideVkMiniApp&&config.ads)config.ads.enabled=false;featureState.config=config;featureState.consent=safeStorage.getItem(consentStorageKey())==='true';}catch{}finally{featureState.loading=false}}
  if(location.hash==='#/trips'&&!featureState.series&&!featureState.seriesLoading){featureState.seriesLoading=true;const token=accessToken;try{const result=await api('/series');if(token===accessToken){featureState.series=result.items;if(location.hash==='#/trips')render()}}catch{}finally{featureState.seriesLoading=false}}
  if(location.hash==='#/search'){
   if(featureState.bus.expiresAt&&featureState.bus.expiresAt<=Date.now())featureState.queryKey='';
