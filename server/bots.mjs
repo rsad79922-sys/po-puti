@@ -3,6 +3,7 @@ import {fail} from './lifecycle.mjs';
 import {botConfiguration,decodeBotUpdate,botTransport} from './bots-transport.mjs';
 import {botConversations} from './bots-conversations.mjs';
 import {botsAdmin} from './bots-admin.mjs';
+import {createVkMembership} from './vk-membership.mjs';
 
 export const botHash=s=>createHash('sha256').update(s).digest('hex');
 export const botDay=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
@@ -13,7 +14,7 @@ const equal=(a,b)=>a&&b&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buf
 export function createBots(life,{env=process.env,call,search,places,privacy,communityPublications=null,transport=botTransport({env})}={}) {
  const {get,all,run,tx,clock}=life,origin=env.PUBLIC_ORIGIN||'';
  let stopped=false,inFlight=null,timer=null,lastMaintenance=0;
- const configured=botConfiguration(env);
+ const configured=botConfiguration(env),vkMembership=createVkMembership(life,env);
  const identity=id=>get('SELECT * FROM bot_identities WHERE id=?',id);
  function actor(id,required=true) {
   const i=identity(id),u=i?.active&&i.user_id?get('SELECT * FROM users WHERE id=? AND blocked_at IS NULL',i.user_id):null;
@@ -124,13 +125,14 @@ export function createBots(life,{env=process.env,call,search,places,privacy,comm
   const visit=randomUUID();run('INSERT INTO bot_visits VALUES(?,?,?,?)',visit,code,channel,clock());
   return {url:destination,visit};
  }
- const ctx={life,env,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
+ const ctx={life,env,vkMembership,identity,actor,state,setState,enqueue,appUrl,buttonsApp,trip,tripText,tripButtons,issueLink,finishLink,unlink,subscription,source,campaign,call,search,places,transport,communityPublications};
  const conversation=botConversations(ctx),admin=botsAdmin({...ctx,configured,campaignLinks,transport});
  function receive(platform,data,headers) {
   if(!configured[platform])throw fail('Бот не настроен',503);
   const decoded=decodeBotUpdate(platform,data,headers,env);
   if(decoded.error)throw fail('Неверный webhook',decoded.error);
   if(decoded.confirmation!==undefined)return decoded.confirmation;
+  if(platform==='vk'&&decoded.membership){vkMembership.record(decoded);return 'ok';}
   if(decoded.ignore||!get('SELECT enabled FROM bot_settings WHERE platform=?',platform).enabled)return platform==='vk'?'ok':{ok:true};
   if(get('SELECT 1 FROM bot_inbox WHERE platform=? AND event_key=?',platform,decoded.key))return platform==='vk'?'ok':{ok:true};
   if(get("SELECT count(*) n FROM bot_inbox WHERE status IN ('pending','processing')").n>=10000)throw fail('Очередь временно заполнена',503);
