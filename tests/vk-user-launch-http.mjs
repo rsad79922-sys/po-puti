@@ -7,7 +7,7 @@ const secret='synthetic-vk-user-key-only',env={
  VK_MINIAPP_USER_SECRET:secret,
  VK_OAUTH_CLIENT_SECRET:'different-publication-key',
  VK_MINIAPP_USER_AUTH_ENABLED:'true',
- EMAIL_AUTH_ENABLED:'false',
+ EMAIL_AUTH_ENABLED:'false',MAX_BOT_TOKEN:'synthetic-max-auth-only',
 };
 function launch(id,overrides={},key=secret){
  const fields=new URLSearchParams({vk_user_id:String(id),vk_app_id:'54885524',
@@ -71,6 +71,15 @@ try{
  assert.equal((await post({...launch(22),action:'linkCurrent',linkConfirmed:true},created.body.token)).status,401);
  assert.equal(db.prepare("SELECT count(*) n FROM mini_accounts WHERE provider='vk'").get().n,2);
  assert.equal(db.prepare("SELECT count(*) n FROM mini_accounts WHERE provider='max'").get().n,0);
+ // A genuine password-less synthetic MAX account can be linked with its
+ // authenticated bearer session, but not inferred from a VK account.
+ const max=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)),query_id:randomUUID(),user:JSON.stringify({id:9001,first_name:'MAX account'})});
+ max.sort();const maxKey=createHmac('sha256','WebAppData').update(env.MAX_BOT_TOKEN).digest();
+ max.set('hash',createHmac('sha256',maxKey).update([...max].map(([k,v])=>k+'='+v).join('\n')).digest('hex'));
+ const maxAccount=await request(app,'mini-auth',{provider:'max',initData:max.toString(),action:'create',termsAccepted:true});
+ assert.equal(maxAccount.status,200);
+ const existingMax=await post({...launch(24),action:'linkCurrent',linkConfirmed:true},maxAccount.body.token);
+ assert.equal(existingMax.status,200);assert.equal(existingMax.body.user.id,maxAccount.body.user.id);
  db.prepare('UPDATE users SET blocked_at=1 WHERE id=?').run(user.id);
  assert.equal((await post(launch(21))).status,401,'Blocked profile cannot login');
  console.log('PASS: VK mini-auth HTTP gate, signed launch, consent, replay, account binding and separation');
