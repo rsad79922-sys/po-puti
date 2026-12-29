@@ -5,9 +5,13 @@ import {join} from 'node:path';
 import {chromium,webkit} from 'playwright';
 import {isolatedServer} from './helpers/server.mjs';
 import {botHash} from '../server/bots.mjs';
-const app=await isolatedServer(),db=new DatabaseSync(join(app.dir,'po-puti.sqlite'));let browser;
+const app=await isolatedServer({VK_GROUP_ID:'123456',VK_MEMBERSHIP_ENABLED:'0'}),db=new DatabaseSync(join(app.dir,'po-puti.sqlite'));let browser;
 try{
  const token=randomBytes(32).toString('base64url'),id=randomUUID();
+ const at=Date.now();
+ for(const [key,kind] of [['1','join'],['2','leave'],['3','join']])db.prepare('INSERT INTO vk_membership_events VALUES(?,?,?,?)').run('123456',key.repeat(64),kind,at);
+ for(const [key,joined] of [['a',1],['b',0]])db.prepare('INSERT INTO vk_membership_members VALUES(?,?,?,?)').run('123456',key.repeat(64),joined,at);
+
  db.prepare('INSERT INTO bot_identities(id,platform,external_id,state_at,created) VALUES(?,?,?,?,?)').run(id,'telegram','12345',Date.now(),Date.now());
  db.prepare('INSERT INTO bot_links(token_hash,identity_id,expires) VALUES(?,?,?)').run(botHash(token),id,Date.now()+600000);
  const engine=process.env.BROWSER_ENGINE||'chromium';browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{args:['--no-sandbox'],...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{})}:{})});
@@ -38,10 +42,17 @@ try{
   assert.match(response.headers.get('set-cookie'),/poputi_ref=/);
  }
  await page.locator('[data-action="modal-close"]').first().click();
+ await page.goto(app.base+'/#/admin');await page.getByText('Доступ закрыт',{exact:true}).waitFor();
+ assert.equal(await page.locator('[data-vk-membership]').count(),0);
  db.prepare("UPDATE users SET role='admin' WHERE id=?").run(userId);
+ await page.goto(app.base+'/#/profile');
  await page.reload();await page.locator('#profile-form').waitFor();await page.goto(app.base+'/#/admin');
  await page.locator('[data-v3-action="admin-section"][data-section="bots"]').click();
  await page.locator('[data-bot-form="campaign"]').waitFor();
+ const membershipCard=page.locator('[data-vk-membership]');await membershipCard.waitFor();
+ assert.equal(await membershipCard.locator('[data-vk-membership-status]').textContent(),'выключен');
+ for(const [key,value] of [['observed','2'],['joined','1'],['joinEvents','2'],['leaveEvents','1']])assert.equal(await membershipCard.locator('[data-vk-membership-count="'+key+'"]').textContent(),value);
+ assert.match(await membershipCard.textContent(),/не общая численность участников/);
  await page.locator('[data-community-publications]').waitFor();assert.equal(await page.locator('[data-publication-channel]:disabled').count(),2);
  await page.locator('[data-bot-form="campaign"] [name="source"]').fill('<img src=x onerror=window.xss=1>');
  await page.locator('[data-bot-form="campaign"] [type="submit"]').click();
