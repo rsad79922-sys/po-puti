@@ -2,11 +2,13 @@ import {backup, DatabaseSync} from 'node:sqlite';
 import {mkdir, chmod} from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
+import {migrateVkMembership} from './vk-membership.mjs';
 
 // Metadata lives alongside the application's users/rides/requests. No second user database.
 export async function migrateBots(db, dir) {
  if (db.prepare("SELECT 1 FROM sqlite_master WHERE name='bots_schema'").get()) {
   if (db.prepare('SELECT max(version) v FROM bots_schema').get().v !== 1) throw Error('Unsupported bots schema');
+  migrateVkMembership(db);
   return;
  }
  const folder=join(dir,'migration-backups'); await mkdir(folder,{recursive:true,mode:0o700});
@@ -74,4 +76,5 @@ export async function migrateBots(db, dir) {
   db.prepare('INSERT INTO bots_schema VALUES(1,?,?)').run(Date.now(),path);
   db.exec('COMMIT');
  } catch(error) {db.exec('ROLLBACK');throw error;}
+ migrateVkMembership(db);
 }
