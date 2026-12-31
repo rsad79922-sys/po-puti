@@ -47,15 +47,16 @@ function miniPanel(){
  const vk=miniLaunch.provider==='vk';
  return `<section class="section-card stack"><h2>Вход через ${brand}</h2>
  ${vk?'<p class="subtle">Для входа мы проверяем подпись и свежесть запуска ВКонтакте, а ID ВКонтакте сохраняем для связи с вашим профилем «По пути». При вступлении в сообщество может быть создан профиль с внутренним идентификатором; для входа необходимо ваше подтверждение. Отозвать согласие или направить запрос на удаление данных можно по контактам в <a href="/vk-miniapp/privacy.html" target="_blank" rel="noopener noreferrer">политике конфиденциальности</a>. Этот вход не включает рассылку сообщений сообщества.</p>':''}
- ${miniCodeAvailable?`<section class="stack"><h3>У меня уже есть профиль</h3><p class="subtle">В уже открытом профиле «По пути» выберите «Привязать ${vk?'мини-приложение ВК':'MAX'}» и получите одноразовый код.</p><form id="mini-linkCode" class="stack"><label class="field">Одноразовый код<input name="linkCode" autocomplete="one-time-code" maxlength="19" required></label><label class="checkbox-line"><input type="checkbox" name="linkConfirmed" required> Подтверждаю привязку этого способа входа к моему профилю</label><button class="btn btn-primary">Привязать по коду</button></form></section><hr><h3>Новый профиль</h3>`:''}
- <form id="mini-create" class="stack"><label class="checkbox-line"><input type="checkbox" name="terms" required> Принимаю <a href="${WEB_PATH_PREFIX}/privacy.html" target="_blank" rel="noopener">условия обработки данных</a>${vk?' и обработку данных входа ВКонтакте, описанную выше':''}</label>
- <button class="btn btn-primary">${vk&&miniGroupProfile?'Активировать профиль через ':'Создать профиль через '}${brand}</button></form>
+ ${miniCodeAvailable?`<section class="stack"><h3>У меня уже есть профиль</h3><p class="subtle">Перенесите вход в существующий профиль, чтобы сохранить поездки и бонусы. Вставьте код, который вы получили в разделе «Профиль → Единый аккаунт» другого приложения «По пути».</p><form id="mini-linkCode" class="stack"><label class="field">Вставьте код из другого профиля<input name="linkCode" autocomplete="one-time-code" autocorrect="off" autocapitalize="characters" spellcheck="false" maxlength="19" placeholder="XXXX-XXXX-XXXX-XXXX" required></label>${vk?'<label class="checkbox-line"><input type="checkbox" name="linkConfirmed" required> Согласен привязать мой ВКонтакте к существующему профилю</label>':''}<button type="submit" class="btn btn-primary">Привязать по коду</button></form></section>`:''}
  <details><summary>Уже есть профиль? Привязать его</summary>
  ${vk?'<p class="subtle">Если вы создали профиль через MAX или Telegram без пароля, сначала войдите в этот профиль привычным способом, подтвердите почту и задайте пароль в разделе профиля. Затем вернитесь сюда. Не создавайте второй профиль вместо своего существующего.</p>':''}
  <form id="mini-link" class="stack"><label class="field">Почта или логин<input name="login" required autocomplete="username"></label>
  <label class="field">Пароль<input type="password" name="password" required autocomplete="current-password"></label>
  ${vk?'<label class="checkbox-line"><input type="checkbox" name="linkConfirmed" required> Подтверждаю привязку моего профиля ВКонтакте к этому аккаунту</label>':''}
- <button class="btn btn-primary">Войти и привязать ${brand}</button></form></details></section>`;
+ <button class="btn btn-primary">Войти и привязать ${brand}</button></form></details>
+ <hr><h3>У меня ещё нет профиля</h3>
+ <form id="mini-create" class="stack"><label class="checkbox-line"><input type="checkbox" name="terms" required> Принимаю <a href="${WEB_PATH_PREFIX}/privacy.html" target="_blank" rel="noopener">условия обработки данных</a>${vk?' и обработку данных входа ВКонтакте, описанную выше':''}</label>
+ <button class="btn btn-primary">${vk&&miniGroupProfile?'Активировать профиль через ':'Создать профиль через '}${brand}</button></form></section>`;
 }
 let miniBusy=false;
 async function enterMini(action,fields={}){
@@ -79,7 +80,11 @@ async function enterMini(action,fields={}){
 document.addEventListener('submit',event=>{
  if(!['mini-create','mini-link','mini-linkCode'].includes(event.target.id))return;
  event.preventDefault();
- enterMini(event.target.id.slice(5),Object.fromEntries(new FormData(event.target)));
+ const action=event.target.id.slice(5),fields=Object.fromEntries(new FormData(event.target));
+ // The MAX button itself expressly confirms the binding; VK keeps its
+ // explicit disclosure consent. The API still requires signed identity + code.
+ if(action==='linkCode'&&miniLaunch?.provider==='max')fields.linkConfirmed='on';
+ enterMini(action,fields);
 });
 const insideMax=(()=>{if(insideVkMiniApp)return false;const launched=miniLaunch?.provider==='max';try{if(launched)sessionStorage.setItem('po-puti-max-launch','1');return launched||sessionStorage.getItem('po-puti-max-launch')==='1'}catch{return launched}})();
 const cookieSession = remoteMode && !SERVER_BASE && !insideVkMiniApp;
@@ -94,38 +99,58 @@ function vkidWebButton(link=false){return vkidWebAvailable&&cookieSession&&!insi
 
 let accountLinkState={id:null,token:null,providers:null,pending:false,error:'',code:null};
 const accountLinkLabels={max:'MAX',vk:'мини-приложение ВК',vkid_web:'VK ID на сайте'};
+const accountLinkDestinations={
+ max:{label:'Открыть «По пути» в MAX',href:'https://max.ru/se1000013621_bot',instructions:'Откройте бота «По пути» в MAX, затем мини-приложение.'},
+ vk:{label:'Открыть «По пути» в ВК',href:'https://vk.ru/app54885524',instructions:'Откройте мини-приложение «По пути» во ВКонтакте.'},
+ vkid_web:{label:'Открыть вход VK ID на сайте',href:'https://vputipoputka.ru/vkid-web/start',instructions:'Откройте сайт и подтвердите вход через VK ID.'}
+};
 function currentLinkState(){
  const id=me()?.id;if(accountLinkState.id!==id||accountLinkState.token!==accessToken)accountLinkState={id,token:accessToken,providers:null,pending:false,error:'',code:null};
  return accountLinkState;
 }
-function accountLinksMarkup(){
- if(!accountLinkCodesAvailable||!remoteMode||me()?.role!=='user'||insideTelegramMiniApp||window.Capacitor)return '';
- const state=currentLinkState();
- if(!state.providers&&!state.pending&&!state.error){
-  state.pending=true;api('/account-links').then(result=>{
-   if(currentLinkState()!==state)return;
-   state.providers=Array.isArray(result.providers)?result.providers:[];state.pending=false;
-   if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render();
-  }).catch(()=>{if(currentLinkState()!==state)return;state.pending=false;state.error='Не удалось загрузить способы входа.';if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render()});
+function linkUiAvailable(){return accountLinkCodesAvailable&&remoteMode&&me()?.role==='user'&&!insideTelegramMiniApp&&!window.Capacitor;}
+function loadLinkedProviders(state){
+ if(state.pending)return;
+ state.pending=true;api('/account-links').then(result=>{
+  if(currentLinkState()!==state)return;
+  state.providers=Array.isArray(result.providers)?result.providers:[];state.pending=false;state.error='';
+  if(state.code&&state.providers.some(p=>p.provider===state.code.target&&p.linked))state.code=null;
+  if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render();
+ }).catch(()=>{if(currentLinkState()!==state)return;state.pending=false;if(!state.providers){state.error='Не удалось загрузить способы входа.';if(location.hash==='#/profile'&&!document.activeElement?.closest('form'))render()}});
+}
+function refreshLinkedProviders(){
+ if(location.hash==='#/profile'&&!document.hidden&&linkUiAvailable()){
+  const state=currentLinkState();if(state.providers)loadLinkedProviders(state);
  }
+}
+window.addEventListener('focus',refreshLinkedProviders);
+document.addEventListener('visibilitychange',refreshLinkedProviders);
+window.addEventListener('hashchange',refreshLinkedProviders);
+function accountLinksMarkup(){
+ if(!linkUiAvailable())return '';
+ const state=currentLinkState();
+ if(!state.providers&&!state.pending&&!state.error)loadLinkedProviders(state);
  const available=(state.providers||[]).filter(p=>p.available&&!p.linked&&accountLinkLabels[p.provider]);
  const known=(state.providers||[]).filter(p=>p.linked&&accountLinkLabels[p.provider]);
  const code=state.code&&state.code.expiresAt>Date.now()?state.code:null;
  return '<section class="section-card stack"><h3>Единый аккаунт</h3><p>Один профиль, поездки, рейтинг и бонусы независимо от способа входа.</p>'+
  (known.length?'<p>Привязано: '+known.map(p=>safe(accountLinkLabels[p.provider])).join(', ')+'</p>':'')+
- (state.pending?'<p>Загружаем способы входа…</p>':state.error?'<p>'+safe(state.error)+'</p><button class="btn btn-ghost" data-link-retry>Повторить</button>':
- available.length?'<form id="account-link-code" class="stack"><label class="field">Привязать способ входа<select name="target" required>'+available.map(p=>'<option value="'+safe(p.provider)+'">'+safe(accountLinkLabels[p.provider])+'</option>').join('')+'</select></label><label class="checkbox-line"><input type="checkbox" name="confirmed" required> Код предназначен для моего аккаунта на другом способе входа</label><button class="btn btn-primary">Получить одноразовый код</button></form>':'<p>Все доступные способы входа привязаны.</p>')+
- (code?'<div class="stack" data-account-link-result><p>Код для '+safe(accountLinkLabels[code.target])+', действует 5 минут:</p><input readonly aria-label="Одноразовый код" value="'+safe(code.code)+'"><button class="btn btn-ghost" data-copy-link-code>Скопировать код</button><button class="small-link" data-revoke-link-code>Отменить код</button><p class="tiny muted">Введите код только в своём профиле на выбранной платформе. Никому его не сообщайте: он даёт доступ к аккаунту.</p></div>':'')+
+ (state.pending&&!state.providers?'<p>Загружаем способы входа…</p>':state.error?'<p>'+safe(state.error)+'</p><button class="btn btn-ghost" data-link-retry>Повторить</button>':
+ available.length?'<p class="subtle">Выберите, где ещё хотите входить в этот же профиль:</p><form id="account-link-code" class="stack">'+available.map(p=>p.provider==='vkid_web'&&vkidWebAvailable&&cookieSession&&!insideMax&&!insideVkMiniApp?'<a class="btn btn-ghost full" href="/vkid-web/start">Привязать VK ID</a>':'<button type="submit" name="target" value="'+safe(p.provider)+'" class="btn btn-ghost full">Привязать '+safe(accountLinkLabels[p.provider])+'</button>').join('')+'</form>':'<p>Все доступные способы входа привязаны.</p>')+
+ (code&&accountLinkDestinations[code.target]?'<div class="section-card stack" data-account-link-result><h3>Привязка: '+safe(accountLinkLabels[code.target])+'</h3><p><strong>1.</strong> Скопируйте код (действует 5 минут):</p><input readonly aria-label="Одноразовый код" value="'+safe(code.code)+'"><button type="button" class="btn btn-primary full" data-copy-link-code>Скопировать код</button><p><strong>2.</strong> '+safe(accountLinkDestinations[code.target].instructions)+'</p><a class="btn btn-ghost full" href="'+safe(accountLinkDestinations[code.target].href)+'" target="_blank" rel="noopener noreferrer">'+safe(accountLinkDestinations[code.target].label)+'</a><p><strong>3.</strong> На экране входа в другом приложении найдите «У меня уже есть профиль», вставьте код в поле «Вставьте код из другого профиля» и нажмите «Привязать по коду». Не нажимайте «Создать профиль».</p><p class="tiny muted">Если другое приложение уже открывает отдельный профиль, код не объединит два действующих аккаунта. Не удаляйте ни один из них. Никому не сообщайте код.</p><button type="button" class="small-link" data-revoke-link-code>Отменить код</button></div>':'')+
  '<p class="subtle">Чтобы привязать почту, используйте раздел «Электронная почта для входа». Не создавайте ещё один профиль.</p></section>';
 }
 document.addEventListener('submit',async e=>{
  const form=e.target;if(form.id!=='account-link-code')return;e.preventDefault();
- const state=currentLinkState(),button=form.querySelector('button');if(button?.disabled)return;
- if(button)button.disabled=true;
+ const state=currentLinkState(),button=e.submitter,target=button?.value;
+ if(!button||button.disabled||!accountLinkDestinations[target])return;
+ const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);
  try{
-  const values=new FormData(form),result=await api('/account-links/code','POST',{target:values.get('target'),confirmed:values.get('confirmed')==='on'});
+  // Choosing a named provider is the express confirmation to create its code.
+  const result=await api('/account-links/code','POST',{target,confirmed:true});
   if(currentLinkState()!==state)return;state.code=result;render();
- }catch(error){toast(error.message)}finally{if(button)button.disabled=false}
+  document.querySelector('[data-account-link-result]')?.scrollIntoView({block:'nearest'});
+ }catch(error){toast(error.message)}finally{buttons.forEach(b=>b.disabled=false)}
 });
 document.addEventListener('click',async e=>{
  const t=e.target.closest('[data-copy-link-code],[data-revoke-link-code],[data-link-retry]');if(!t)return;e.preventDefault();
@@ -424,7 +449,7 @@ function notify(to,title,message,rideId){db.notifications.unshift({id:ids(),to,t
 function notificationsPage(){const items=db.notifications.filter(n=>n.to===db.currentUserId);return `<main class="page notifications-page"><div class="page-head"><span class="eyebrow">Будьте в курсе</span><h1>Уведомления</h1><p>Не прочитано: ${unread()}</p>${remoteMode?'<button class="btn btn-ghost" data-v3-action="read-all">Прочитать все</button>':''}<p class="subtle">Заявки, ответы и изменения поездок</p></div>${items.length?`<section class="section-card">${items.map(n=>`<div class="notification" role="button" tabindex="0" data-action="open-notification" data-id="${safe(n.id)}"><span class="notification-icon">${fmtIcon('bell')}</span><div><div class="between"><strong>${safe(n.title)} ${n.read?'':'●'}</strong><small class="muted">${new Date(n.created).toLocaleDateString('ru-RU')}</small></div><p>${safe(n.message)}</p></div></div>`).join('')}</section>`:empty('Пока всё спокойно','Когда появятся заявки или ответы водителя, увидите их здесь.','Искать поездку','/search')}</main>`}
 function profilePage(){const current=me();if(!current)return `<main class="page profile-page">${empty('Вы не вошли','Войдите или зарегистрируйтесь.')}<button class="btn btn-primary full" data-action="login-modal">Войти / Регистрация</button></main>`;
 const own=db.rides.filter(r=>r.driverId===current.id),apps=db.requests.filter(r=>r.userId===current.id),r=ratingOf(current.id);
-return `<main class="page profile-page"><div class="page-head"><span class="eyebrow">Ваш аккаунт</span><h1>Профиль</h1></div><section class="section-card"><div class="profile-header">${avatar(current)}<div><h2>${safe(current.name)}</h2><p>@${safe(current.username||current.name)}</p><p class="tiny muted">ID аккаунта: ${safe(current.id)}</p></div></div><div class="stat-row"><div class="stat"><strong>${own.length}</strong><small>Маршруты</small></div><div class="stat"><strong>${apps.length}</strong><small>Заявки</small></div><div class="stat"><strong>${r.avg}</strong><small>Рейтинг</small></div></div></section>${current.role==='admin'?`<section class="section-card admin-entry"><div class="between"><div><h3>${fmtIcon('shield','sm')} Кабинет администратора</h3><p class="subtle">Пользователи, поездки, заявки и жалобы</p></div><button class="btn btn-dark" data-action="nav" data-route="/admin">Открыть</button></div></section>`:''}${ownEmailStatus()}${accountLinksMarkup()}${current.role==='user'?vkidWebButton(true):''}${!insideVkMiniApp&&typeof botAccountsMarkup==='function'?botAccountsMarkup():''}<section class="section-card"><h3>Личные данные</h3><form id="profile-form" class="stack"><div class="field"><label for="profile-name">Отображаемое имя</label><input id="profile-name" name="name" maxlength="60" required value="${safe(current.name)}"></div><div class="field"><label for="profile-phone">Телефон для связи после подтверждения бронирования</label><input id="profile-phone" name="phone" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" value="${safe(current.phone||'')}"></div><div class="field"><label for="profile-car">Марка и модель автомобиля (необязательно)</label><input id="profile-car" name="car" maxlength="90" value="${safe(current.car||'')}" placeholder="Например, Skoda Octavia"></div><div class="field"><label for="profile-photo">Фото профиля (по желанию)</label><input id="profile-photo" type="file" accept="image/*"><p class="tiny muted" id="profile-photo-status" aria-live="polite">Фото с iPhone автоматически преобразуется в JPEG и сохраняется после выбора.</p></div><button class="btn btn-primary full" type="submit">${fmtIcon('check')} Сохранить изменения</button></form></section>${!remoteMode?`<section class="section-card"><h3>Тестовые аккаунты</h3><p class="subtle">Тестовые пользователи (только локально).</p><div class="actions"><button class="btn btn-ghost" data-action="switch-demo" data-user="u_demo">Мария</button><button class="btn btn-ghost" data-action="switch-demo" data-user="u_driver1">Александр</button><button class="btn btn-ghost" data-action="switch-demo" data-user="u_admin">Администратор</button></div></section>`:''}${remoteMode&&typeof privacyMarkup==='function'?privacyMarkup():''}${insideVkMiniApp?'':pushPanel()}<section class="section-card"><h3>Настройки</h3>${!insideVkMiniApp&&typeof androidUpdateMarkup==='function'?androidUpdateMarkup():''}<button class="btn btn-outline full" data-action="logout">${fmtIcon('logout')} Выйти из аккаунта</button>${!remoteMode?`<button style="margin-top:9px" class="btn btn-danger full" data-action="reset-demo">Сбросить демоданные</button>`:''}</section></main>`;}
+return `<main class="page profile-page"><div class="page-head"><span class="eyebrow">Ваш аккаунт</span><h1>Профиль</h1></div><section class="section-card"><div class="profile-header">${avatar(current)}<div><h2>${safe(current.name)}</h2><p>@${safe(current.username||current.name)}</p><p class="tiny muted">ID аккаунта: ${safe(current.id)}</p></div></div><div class="stat-row"><div class="stat"><strong>${own.length}</strong><small>Маршруты</small></div><div class="stat"><strong>${apps.length}</strong><small>Заявки</small></div><div class="stat"><strong>${r.avg}</strong><small>Рейтинг</small></div></div></section>${current.role==='admin'?`<section class="section-card admin-entry"><div class="between"><div><h3>${fmtIcon('shield','sm')} Кабинет администратора</h3><p class="subtle">Пользователи, поездки, заявки и жалобы</p></div><button class="btn btn-dark" data-action="nav" data-route="/admin">Открыть</button></div></section>`:''}${ownEmailStatus()}${accountLinksMarkup()}${current.role==='user'&&!accountLinkCodesAvailable?vkidWebButton(true):''}${!insideVkMiniApp&&typeof botAccountsMarkup==='function'?botAccountsMarkup():''}<section class="section-card"><h3>Личные данные</h3><form id="profile-form" class="stack"><div class="field"><label for="profile-name">Отображаемое имя</label><input id="profile-name" name="name" maxlength="60" required value="${safe(current.name)}"></div><div class="field"><label for="profile-phone">Телефон для связи после подтверждения бронирования</label><input id="profile-phone" name="phone" inputmode="tel" maxlength="24" placeholder="+7 999 123-45-67" value="${safe(current.phone||'')}"></div><div class="field"><label for="profile-car">Марка и модель автомобиля (необязательно)</label><input id="profile-car" name="car" maxlength="90" value="${safe(current.car||'')}" placeholder="Например, Skoda Octavia"></div><div class="field"><label for="profile-photo">Фото профиля (по желанию)</label><input id="profile-photo" type="file" accept="image/*"><p class="tiny muted" id="profile-photo-status" aria-live="polite">Фото с iPhone автоматически преобразуется в JPEG и сохраняется после выбора.</p></div><button class="btn btn-primary full" type="submit">${fmtIcon('check')} Сохранить изменения</button></form></section>${!remoteMode?`<section class="section-card"><h3>Тестовые аккаунты</h3><p class="subtle">Тестовые пользователи (только локально).</p><div class="actions"><button class="btn btn-ghost" data-action="switch-demo" data-user="u_demo">Мария</button><button class="btn btn-ghost" data-action="switch-demo" data-user="u_driver1">Александр</button><button class="btn btn-ghost" data-action="switch-demo" data-user="u_admin">Администратор</button></div></section>`:''}${remoteMode&&typeof privacyMarkup==='function'?privacyMarkup():''}${insideVkMiniApp?'':pushPanel()}<section class="section-card"><h3>Настройки</h3>${!insideVkMiniApp&&typeof androidUpdateMarkup==='function'?androidUpdateMarkup():''}<button class="btn btn-outline full" data-action="logout">${fmtIcon('logout')} Выйти из аккаунта</button>${!remoteMode?`<button style="margin-top:9px" class="btn btn-danger full" data-action="reset-demo">Сбросить демоданные</button>`:''}</section></main>`;}
 function reviewsPage(driverId){const driver=user(driverId),items=(db.reviews||[]).filter(r=>r.driverId===driverId&&r.isPublished!==false),rating=ratingOf(driverId);return `<main class="page"><button class="small-link" data-action="back">${fmtIcon('back','sm')} Назад</button><div class="page-head"><span class="eyebrow">Профиль участника</span><h1>Рейтинг и отзывы</h1></div><section class="section-card"><div class="profile-header">${avatar(driver)}<div><h2>${safe(driver.name)}</h2><p>${safe(driver.car||'Водитель')}</p></div></div><div class="rating-summary">${fmtIcon('star')} <strong>${rating.avg}</strong><span>на основе ${rating.count} отзывов</span></div></section>${items.length?items.map(x=>`<section class="section-card"><div class="between"><strong>${x.isAuto?'Системная оценка':safe(x.author||'Участник')}</strong><span class="stars">${'★'.repeat(Number(x.score))}${'☆'.repeat(5-Number(x.score))}</span></div><p>${safe(x.text)}</p>${x.isAuto?'<p class="subtle">Не входит в пользовательский рейтинг.</p>':''}<small class="muted">${safe(x.date||'')}</small></section>`).join(''):empty('Отзывов пока нет','После завершённых поездок здесь появятся оценки пассажиров.')}</main>`;}
 function navigatorPage(ride){return publicDetail(ride)}
 function chatPage(rideId,otherId){const ride=db.rides.find(r=>r.id===rideId),other=user(otherId);if(!ride||!hasConfirmedContact(rideId,otherId))return `<main class="page">${empty('Переписка недоступна','Чат открывается только после подтверждения заявки.','Мои поездки','/trips')}</main>`;
