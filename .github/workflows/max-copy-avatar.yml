@@ -1,0 +1,47 @@
+name: Retrieve public avatar of own Telegram bot
+on:
+  push:
+    branches: [ops/max-welcome-activate-20270102]
+    paths: [.github/workflows/max-copy-avatar.yml]
+permissions:
+  contents: read
+jobs:
+  avatar:
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Fetch only public profile photo of verified Po Puti bot
+        env:
+          TG_TOKEN: ${{ secrets.POPUTI_TELEGRAM_BOT_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import fs from 'node:fs/promises';
+          const token=process.env.TG_TOKEN;
+          try{
+            if(!/^\d+:[\w-]{25,}$/.test(token))throw Error();
+            const call=async(method,body)=>{
+              const r=await fetch('https://api.telegram.org/bot'+token+'/'+method,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(12000)});
+              const d=await r.json();if(!r.ok||!d.ok)throw Error();return d.result;
+            };
+            const m=await call('getMe',{});
+            if(!m.is_bot||m.username.toLowerCase()!=='poputi_telegram_bot')throw Error();
+            const photos=await call('getUserProfilePhotos',{user_id:m.id,limit:1});
+            if(!photos.photos?.[0]?.length){console.log('BOT_AVATAR_NOT_AVAILABLE');process.exit(0)}
+            const p=photos.photos[0].sort((a,b)=>b.width*b.height-a.width*a.height)[0];
+            const f=await call('getFile',{file_id:p.file_id});
+            if(!/^[A-Za-z0-9_/-]+\.(?:jpg|jpeg|png)$/i.test(f.file_path))throw Error();
+            const r=await fetch('https://api.telegram.org/file/bot'+token+'/'+f.file_path,{redirect:'error',signal:AbortSignal.timeout(12000)});
+            if(!r.ok)throw Error();
+            const b=Buffer.from(await r.arrayBuffer());
+            if(b.length>5*1024*1024||b.length<100)throw Error();
+            await fs.writeFile('po-puti-telegram-avatar.jpg',b);
+            console.log('BOT_AVATAR_RETRIEVED',p.width,p.height,b.length);
+          }catch{console.log('BOT_AVATAR_UNAVAILABLE');process.exit(0)}
+          JS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-po-puti-telegram-avatar
+          path: po-puti-telegram-avatar.jpg
+          if-no-files-found: ignore
+          retention-days: 7
