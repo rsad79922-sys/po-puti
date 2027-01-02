@@ -44,3 +44,5 @@ jobs:
           }
           if(!ok)process.exitCode=1;
           JS
+
+# Read back subscription and commands after activation.
