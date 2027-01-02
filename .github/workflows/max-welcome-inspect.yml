@@ -1,0 +1,33 @@
+name: Inspect MAX bot appearance and subscriptions
+on:
+  push:
+    branches: [ops/max-welcome-inspect-20270102]
+    paths: [.github/workflows/max-welcome-inspect.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Read own MAX bot metadata without sending messages
+        env:
+          MAX_TOKEN: ${{ secrets.POPUTI_MAX_BOT_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const token=process.env.MAX_TOKEN;
+          if(!token) throw Error('MAX credential not configured');
+          const get=async path=>{
+            const r=await fetch('https://platform-api2.max.ru'+path,{headers:{Authorization:token},redirect:'error',signal:AbortSignal.timeout(12000)});
+            if(!r.ok)throw Error('MAX API HTTP '+r.status);
+            return r.json();
+          };
+          try{
+            const m=await get('/me');
+            if(!m.is_bot||String(m.username).toLowerCase()!=='se1000013621_bot')throw Error('unexpected bot identity');
+            const s=await get('/subscriptions');
+            if(!Array.isArray(s.subscriptions))throw Error('unexpected subscriptions response');
+            console.log('MAX_INSPECTION '+JSON.stringify({name:m.name,username:m.username,description:m.description,hasAvatar:!!(m.avatar_url||m.full_avatar_url),commands:m.commands?.map(c=>c.name)||[],subscriptions:s.subscriptions.map(x=>({host:new URL(x.url).hostname,types:x.update_types}))}));
+          }catch(e){console.error('MAX inspection failed: '+(e.message.startsWith('MAX API HTTP ')?e.message:'request or identity verification failed'));process.exit(1)}
+          JS
