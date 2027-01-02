@@ -33,9 +33,9 @@ jobs:
           }catch(e){console.log('MAX_DIAG_API_ERROR',safe(e));ok=false}
           for(const [label,secret] of [['invalid','invalid-probe-secret'],['valid',welcomeSecret(token)]]){
             try{
-              const probe=spawnSync('curl',['--noproxy','*','--proto','=https','--tlsv1.2','--silent','--show-error','--connect-timeout','8','--max-time','15','--request','POST','--header','content-type: application/json','--config','-','--data',JSON.stringify({update_type:'healthcheck',timestamp:Date.now()}),'--write-out','\\n%{http_code}',MAX_WELCOME_URL],{input:'header = "x-max-bot-api-secret: '+secret+'"\\n',encoding:'utf8'});
+              const probe=spawnSync('curl',['--noproxy','*','--proto','=https','--tlsv1.2','--silent','--show-error','--connect-timeout','8','--max-time','15','--request','POST','--header','content-type: application/json','--config','-','--data',JSON.stringify({update_type:'healthcheck',timestamp:Date.now()}),'--write-out','\n%{http_code}',MAX_WELCOME_URL],{input:'header = "x-max-bot-api-secret: '+secret+'"\n',encoding:'utf8'});
               if(probe.status!==0)throw Error('curl exit '+probe.status);
-              const split=probe.stdout.lastIndexOf('\\n'),status=Number(probe.stdout.slice(split+1));
+              const split=probe.stdout.lastIndexOf('\n'),status=Number(probe.stdout.slice(split+1));
               let ignored=false;try{ignored=JSON.parse(probe.stdout.slice(0,split)).ignored===true}catch{}
               console.log('MAX_DIAG_ROUTE',label,status,'ignored',ignored);
               if(label==='valid'&&(status!==200||!ignored))ok=false;
