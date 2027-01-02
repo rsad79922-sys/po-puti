@@ -1,5 +1,6 @@
 // Explicit one-time activation AFTER the release is available on the live site.
 // Reads existing bot settings; refuses to replace other subscriptions or commands.
+import {spawnSync} from 'node:child_process';
 import {maxApi,MAX_BOT_USERNAME,MAX_WELCOME_URL,MAX_WELCOME_TYPES,welcomeSecret} from '../server/max-welcome.mjs';
 const token=process.env.MAX_BOT_TOKEN;
 const commandChoices=[{name:'start',description:'Открыть «По пути»'},{name:'help',description:'Как пользоваться приложением'}];
@@ -10,9 +11,15 @@ try{
  if(!me.is_bot||String(me.username).toLowerCase()!==MAX_BOT_USERNAME)throw Error('incorrect bot');
  const secret=welcomeSecret(token);
  const body=JSON.stringify({update_type:'healthcheck',timestamp:Date.now()});
- const probe=x=>fetch(MAX_WELCOME_URL,{method:'POST',headers:{'content-type':'application/json','x-max-bot-api-secret':x},body,redirect:'error',signal:AbortSignal.timeout(10000)});
- const invalid=await probe('invalid-probe-secret');if(invalid.status!==403)throw Error('unauthenticated route not rejected');
- const valid=await probe(secret);if(valid.status!==200||!(await valid.json()).ignored)throw Error('authenticated non-sending route not ready');
+ const probe=x=>{
+  const result=spawnSync('curl',['--noproxy','*','--proto','=https','--tlsv1.2','--silent','--show-error','--connect-timeout','8','--max-time','15','--request','POST','--header','content-type: application/json','--config','-','--data',body,'--write-out','\n%{http_code}',MAX_WELCOME_URL],{input:'header = "x-max-bot-api-secret: '+x+'"\n',encoding:'utf8'});
+  if(result.status!==0)throw Error('HTTPS route probe failed');
+  const split=result.stdout.lastIndexOf('\n'),status=Number(result.stdout.slice(split+1));
+  let ignored=false;try{ignored=JSON.parse(result.stdout.slice(0,split)).ignored===true}catch{}
+  return {status,ignored};
+ };
+ const invalid=probe('invalid-probe-secret');if(invalid.status!==403)throw Error('unauthenticated route not rejected');
+ const valid=probe(secret);if(valid.status!==200||!valid.ignored)throw Error('authenticated non-sending route not ready');
  console.log('MAX_WELCOME_ROUTE_VERIFIED');
  const list=async()=>{const r=await maxApi(token,'/subscriptions');if(!Array.isArray(r.subscriptions))throw Error('invalid subscription data');return r.subscriptions};
  const equalTypes=x=>Array.isArray(x)&&[...x].sort().join(',')===[...MAX_WELCOME_TYPES].sort().join(',');
