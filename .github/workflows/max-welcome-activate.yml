@@ -24,3 +24,5 @@ jobs:
         env:
           MAX_BOT_TOKEN: ${{ secrets.POPUTI_MAX_BOT_TOKEN }}
         run: node scripts/register-max-welcome.mjs
+
+# Retry once after verified 403/200 curl preflight, 2027-01-02 07:46 UTC.
