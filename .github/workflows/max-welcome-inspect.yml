@@ -29,5 +29,5 @@ jobs:
             const s=await get('/subscriptions');
             if(!Array.isArray(s.subscriptions))throw Error('unexpected subscriptions response');
             console.log('MAX_INSPECTION '+JSON.stringify({name:m.name,username:m.username,description:m.description,hasAvatar:!!(m.avatar_url||m.full_avatar_url),commands:m.commands?.map(c=>c.name)||[],subscriptions:s.subscriptions.map(x=>({host:new URL(x.url).hostname,types:x.update_types}))}));
-          }catch(e){console.error('MAX inspection failed: '+(e.message.startsWith('MAX API HTTP ')?e.message:'request or identity verification failed'));process.exit(1)}
+          }catch(e){console.error('MAX inspection failed: '+(/^(MAX API HTTP \d+|unexpected bot identity|unexpected subscriptions response)$/.test(e.message)?e.message:'request failed '+String(e.cause?.code||e.name||'unknown').replace(/[^A-Z0-9_]/gi,'').slice(0,60)));process.exit(1)}
           JS
