@@ -1,0 +1,43 @@
+name: Diagnose MAX welcome preflight without mutation
+on:
+  push:
+    branches: [ops/max-welcome-activate-20270102]
+    paths: [.github/workflows/max-welcome-preflight.yml]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Diagnose only identity, subscriptions and authenticated non-sending callback
+        env:
+          MAX_BOT_TOKEN: ${{ secrets.POPUTI_MAX_BOT_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {maxApi,MAX_WELCOME_URL,welcomeSecret,MAX_BOT_USERNAME} from './server/max-welcome.mjs';
+          const token=process.env.MAX_BOT_TOKEN;
+          const safe=e=>String(e?.cause?.code||e?.code||e?.message||'unknown').replace(/[^A-Z0-9_ -]/gi,'').slice(0,100);
+          let ok=true;
+          try{
+            const m=await maxApi(token,'/me');console.log('MAX_DIAG_IDENTITY',m.is_bot&&m.username===MAX_BOT_USERNAME,'commands',m.commands?.map(c=>c.name));
+            const s=await maxApi(token,'/subscriptions');console.log('MAX_DIAG_SUBS',s.subscriptions?.map(x=>({host:new URL(x.url).hostname,types:x.update_types})));
+          }catch(e){console.log('MAX_DIAG_API_ERROR',safe(e));ok=false}
+          for(const [label,secret] of [['invalid','invalid-probe-secret'],['valid',welcomeSecret(token)]]){
+            try{
+              const r=await fetch(MAX_WELCOME_URL,{method:'POST',headers:{'content-type':'application/json','x-max-bot-api-secret':secret},body:JSON.stringify({update_type:'healthcheck',timestamp:Date.now()}),redirect:'error',signal:AbortSignal.timeout(16000)});
+              let ignored=false;try{ignored=(await r.json()).ignored===true}catch{}
+              console.log('MAX_DIAG_ROUTE',label,r.status,'ignored',ignored);
+              if(label==='valid'&&(r.status!==200||!ignored))ok=false;
+              if(label==='invalid'&&r.status!==403)ok=false;
+            }catch(e){console.log('MAX_DIAG_ROUTE_ERROR',label,safe(e));ok=false}
+          }
+          if(!ok)process.exitCode=1;
+          JS
