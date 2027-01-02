@@ -33,6 +33,7 @@ import {adminApi} from './admin-api.mjs';
 import {createPush,pushApi,processPush} from './push.mjs';
 import {migrateBots} from './bots-schema.mjs';
 import {createBots} from './bots.mjs';
+import {createMaxWelcome} from './max-welcome.mjs';
 import {migrateCommunityPublications,migrateVkPublicationPreferences} from './community-publications-schema.mjs';
 import {createCommunityPublications} from './community-publications.mjs';
 import {communityPublicationTransport} from './community-publications-transport.mjs';
@@ -314,10 +315,12 @@ const bots=createBots(life,{privacy,communityPublications,search:searchPrivate,p
  const req={method,url:path,headers:{},socket:{remoteAddress:'bot'},[BOT_ACTOR]:user.id,[BOT_PLATFORM]:source.platform};return handleApi(req,{setHeader(){}},path,data);
 }});
 bots.start();
+const maxWelcome=createMaxWelcome();
 function cancelRide(ride,actor,asAdmin=false,reason=''){life.mutable(ride);if(asAdmin&&(!reason||typeof reason!=='string'))throw jsonError('Укажите причину отмены');if(ride.driver_id!==actor.id&&!asAdmin)throw jsonError('Недостаточно прав',403);if(ride.cancelled)throw jsonError('Поездка уже отменена',409);transaction(()=>{if(asAdmin)life.audit(actor,'ride',ride.id,'cancel',{cancelled:false},{cancelled:true},reason);run('UPDATE rides SET cancelled=1 WHERE id=?',ride.id);if(ride.series_id)run('INSERT OR IGNORE INTO ride_series_exceptions VALUES(?,?,?)',ride.series_id,ride.date,'Водитель отменил эту дату');for(const r of rows("SELECT * FROM requests WHERE ride_id=? AND status IN ('pending','accepted')",ride.id)){run("UPDATE requests SET status='cancelled' WHERE id=?",r.id);notify(r.user_id,'Поездка отменена',`${ride.origin} → ${ride.destination}: поездка отменена`,ride.id,'ride_cancelled')}});return {ok:true};}
 async function handleApi(req,res,path,data){const method=req.method;
  if(path==='/api/health' && method==='GET')return {ok:q('SELECT 1 AS ok').ok===1,backend:'sqlite',version:'0.2',release:process.env.RELEASE_SHA||'development'};
  if(path==='/api/public-config'&&method==='GET'){const config=clientConfig();return {privacy:config.privacy,androidDownloadUrl:config.androidDownloadUrl};}
+ if(path==='/api/bots/webhook/max-welcome'&&method==='POST')return maxWelcome(data,req.headers);
  const webhook=path.match(/^\/api\/bots\/webhook\/(telegram|vk)$/);if(webhook&&method==='POST')return bots.receive(webhook[1],data,req.headers);
  if(path==='/api/email-auth/config'&&method==='GET')return {emailAuth:emailAuth.enabled,emailRequired,...(vkidWeb.visible?{vkidWeb:true}:{}),...(accountLinks.enabled?{accountLinkCodes:true}:{})};
  if(path==='/api/mini-auth'&&method==='POST'){

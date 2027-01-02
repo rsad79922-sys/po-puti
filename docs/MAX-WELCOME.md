@@ -1,0 +1,8 @@
+# Welcome flow for MAX
+Only MAX direct bot chat is changed. The handler responds to a fresh bot_started or explicit /start or /help in a direct dialog. No bulk messages, no group replies, no account, trip, bonus, Telegram, VK or Android release changes. Receives only registered events over HTTPS and authenticates a dedicated HMAC-derived webhook secret. Deduplication is bounded, in memory and hashed; no user data is persisted.
+
+The official MAX API requires Russian Trusted Root CA. The bundled public CA (source https://gu-st.ru/content/lending/russian_trusted_root_ca_pem.crt; SHA256 fingerprint D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31) is scoped exclusively to the MAX HTTPS client. No system trust modification.
+
+Activation after verified deployment: run scripts/register-max-welcome.mjs with the existing secret MAX_BOT_TOKEN injected by the authorized production workflow. The script first verifies the bot and both unauthenticated/authenticated non-sending endpoint responses, refuses conflicting subscriptions, then verifies subscription and command readback. Do not send a synthetic start to actual users. A real user can type /start or tap the new command to check reception and the native open_app button. A pre-existing empty dialog will not gain historical messages automatically.
+
+Profile logo and native launch button label: official MAX business portal, existing bot, settings. The profile text is limited to 200 characters; preserve the bot ID and existing mini-app URL, choose native button «Открыть». Profile edits may undergo moderation. No new bot, token rotation, or mini-app registration.
